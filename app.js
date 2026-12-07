@@ -1,6 +1,6 @@
 /* IG Studio (app): mostra o painel. Os dados moram no Drive (texto); aqui fica só uma cópia para abrir rápido e sem internet. */
 (function () {
-  var VERSAO = '0.2.0';
+  var VERSAO = '0.2.1';
   var raiz = document.getElementById('raiz');
   var LS = window.localStorage;
 
@@ -116,7 +116,7 @@
         '<p class="note">Escrito pelo Claude com base só nos números abaixo.</p></section>';
     }
     h += '<div class="grid kpis">' +
-      kpi('Seguidores', n(r.seguidores), r.novos_seguidores ? '+' + r.novos_seguidores.length + ' / −' + r.deixaram_de_seguir.length + ' desde a exportação anterior' : (r.export_data ? 'exportação de ' + esc(r.export_data) : 'sem exportação ainda'), saldo > 0 ? 'up' : saldo < 0 ? 'down' : 'flat') +
+      kpi('Seguidores', n(r.seguidores), r.novos_seguidores ? '+' + r.novos_seguidores.length + ' / −' + r.deixaram_de_seguir.length + (r.periodo_seguidores ? ' em 7 dias' : ' desde a exportação anterior') : (r.export_data ? 'exportação de ' + esc(r.export_data) : 'sem exportação ainda'), saldo > 0 ? 'up' : saldo < 0 ? 'down' : 'flat') +
       kpi('Curtidas por post', n(r.media_curtidas), 'média dos últimos ' + r.n_posts + ' posts', 'flat') +
       kpi('Seguidores que curtem', p(r.media_pct), 'média por post', 'flat') +
       kpi('Fãs fiéis', n(r.fieis.length), 'curtiram ≥ 75% dos posts', 'flat') +
@@ -131,6 +131,12 @@
       '</section><section class="card"><h2>Quem mais curte</h2><div class="people">' + (chips(r.top_fas) || '<span class="note">Sem dados ainda.</span>') +
       '</div><p class="note">Número = em quantos dos ' + r.n_posts + ' posts anotados a pessoa curtiu.</p></section></div>';
 
+    if (r.historico_seguidores) h += '<section class="card"><h2>Quem entrou e quem saiu</h2><div class="periodo">' +
+      [['7', '7 dias'], ['30', '30 dias'], ['90', '3 meses'], ['tudo', 'Tudo'], ['datas', 'Escolher datas']].map(function (o) {
+        return '<button type="button" data-p="' + o[0] + '">' + o[1] + '</button>';
+      }).join('') + '</div><div class="datas" hidden><label>de <input type="date" id="p-de"></label> <label>até <input type="date" id="p-ate"></label></div>' +
+      '<div id="movimentos"></div></section>';
+
     h += '<section class="card"><h2>Posts anotados</h2><table><tr><th>Post</th><th>Data</th><th>Curtidas</th><th>% seguidores</th><th>De fora</th></tr>' +
       r.posts.slice().reverse().map(function (x) {
         return '<tr><td><a href="' + esc(x.url) + '" target="_blank" rel="noopener">' + esc(x.post.slice(0, 8)) + '</a></td><td>' + esc(x.data) + '</td><td>' + x.curtidas + '</td><td>' + p(x.pct_seguidores) + '</td><td>' + x.de_fora + '</td></tr>';
@@ -139,8 +145,8 @@
     h += '<section class="card"><h2>Listas</h2>' +
       det('Nunca curtiram', r.nunca_curtiram.slice(0, 500), false) +
       det('Não seguem de volta', r.nao_seguem_de_volta, true) +
-      (r.deixaram_de_seguir ? det('Deixaram de seguir', r.deixaram_de_seguir, true) : '') +
-      (r.novos_seguidores ? det('Novos seguidores', r.novos_seguidores, true) : '') +
+      (r.deixaram_de_seguir && !r.historico_seguidores ? det('Deixaram de seguir', r.deixaram_de_seguir, true) : '') +
+      (r.novos_seguidores && !r.historico_seguidores ? det('Novos seguidores', r.novos_seguidores, true) : '') +
       det('Curtem mas não seguem', r.curtem_sem_seguir, true) +
       det('Fãs fiéis', r.fieis, false) + '</section>';
 
@@ -148,6 +154,34 @@
       '"Nunca curtiram" considera só os posts anotados. Seguidores vêm da exportação oficial do Instagram. ' +
       'Nada aqui acessa a sua conta. · v' + VERSAO + '</footer>';
     raiz.innerHTML = h;
+    if (r.historico_seguidores) ligarPeriodo(r);
+  }
+
+  // Período de "quem entrou e quem saiu": vale para exportação diária, semanal ou mensal.
+  function ligarPeriodo(r) {
+    var hist = r.historico_seguidores, ultima = r.export_data;
+    var primeira = hist.length ? hist[0].data : ultima;
+    var sel = LS.getItem('igs_periodo') || '7';
+    var de = raiz.querySelector('#p-de'), ate = raiz.querySelector('#p-ate'), box = raiz.querySelector('.datas');
+    de.min = ate.min = primeira; de.max = ate.max = ultima;
+    de.value = de.value || IGS_diasAntes(ultima, 30); ate.value = ate.value || ultima;
+    function mostrar() {
+      raiz.querySelectorAll('.periodo button').forEach(function (b) { b.className = b.getAttribute('data-p') === sel ? 'on' : ''; });
+      box.hidden = sel !== 'datas';
+      var m = sel === 'tudo' ? IGS_movimentos(hist, null, ultima)
+        : sel === 'datas' ? IGS_movimentos(hist, de.value || null, ate.value || ultima)
+        : IGS_movimentos(hist, IGS_diasAntes(ultima, +sel), ultima);
+      var fmt = function (d) { return d ? d.split('-').reverse().join('/') : ''; };
+      raiz.querySelector('#movimentos').innerHTML = !m.exportacoes
+        ? '<p class="note">Nenhuma exportação nova nesse período.</p>'
+        : '<p class="note">Comparando a exportação de ' + fmt(m.de) + ' com a de ' + fmt(m.ate) + ' (' + m.exportacoes + ' exportaç' + (m.exportacoes > 1 ? 'ões' : 'ão') + ').</p>' +
+          det('Deixaram de seguir', m.saiu, true) + det('Começaram a seguir', m.entrou, true);
+    }
+    raiz.querySelectorAll('.periodo button').forEach(function (b) {
+      b.onclick = function () { sel = b.getAttribute('data-p'); LS.setItem('igs_periodo', sel); mostrar(); };
+    });
+    de.onchange = ate.onchange = mostrar;
+    mostrar();
   }
   function kpi(l, v, d, cls) { return '<div class="card kpi"><div class="lbl">' + l + '</div><div class="val">' + v + '</div><div class="d ' + cls + '">' + d + '</div></div>'; }
   function det(t, lista, link) { return '<details><summary>' + t + ' (' + lista.length + ')</summary><div class="people">' + (chips(lista, link) || '<span class="note">ninguém</span>') + '</div></details>'; }

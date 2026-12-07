@@ -117,6 +117,47 @@ function IGS_parseExport(entries) {
   return { followers: Object.keys(fo).sort(), following: Object.keys(fi).sort() };
 }
 
+/* ---------- histórico de seguidores (qualquer frequência de exportação) ----------
+   A cada exportação nova guarda só quem entrou, quem saiu e o total. Assim dá para comparar qualquer período
+   (7 dias, 30 dias, datas escolhidas), seja a exportação diária, semanal ou mensal. */
+function IGS_registrarExport(base, ex) {
+  if (base.export && ex.data < base.export.data) return false; // mais antiga que a atual: ignora
+  var hist = base.historico_seguidores = base.historico_seguidores || [];
+  if (base.export) {
+    var antes = {}, agora = {};
+    base.export.followers.forEach(function (u) { antes[u] = 1; });
+    ex.followers.forEach(function (u) { agora[u] = 1; });
+    hist.push({ data: ex.data, de: base.export.data, total: ex.followers.length,
+      entrou: ex.followers.filter(function (u) { return !antes[u]; }),
+      saiu: base.export.followers.filter(function (u) { return !agora[u]; }) });
+    base.export_anterior = { data: base.export.data }; // as listas antigas já viraram histórico
+  } else {
+    hist.push({ data: ex.data, de: null, total: ex.followers.length, entrou: [], saiu: [] });
+  }
+  base.export = ex;
+  return true;
+}
+
+/* Saldo de quem entrou/saiu nas exportações com data em (desde, ate]. Quem entrou e saiu no período não aparece. */
+function IGS_movimentos(hist, desde, ate) {
+  var saldo = {}, ordem = [], de = null, fim = null, n = 0;
+  (hist || []).forEach(function (h) {
+    if (!h.de || (desde && h.data <= desde) || (ate && h.data > ate)) return;
+    if (de === null) de = h.de;
+    fim = h.data; n++;
+    h.entrou.forEach(function (u) { if (!(u in saldo)) { saldo[u] = 0; ordem.push(u); } saldo[u]++; });
+    h.saiu.forEach(function (u) { if (!(u in saldo)) { saldo[u] = 0; ordem.push(u); } saldo[u]--; });
+  });
+  return { de: de, ate: fim, exportacoes: n,
+    entrou: ordem.filter(function (u) { return saldo[u] > 0; }).sort(),
+    saiu: ordem.filter(function (u) { return saldo[u] < 0; }).sort() };
+}
+
+function IGS_diasAntes(data, dias) {
+  var d = new Date(data + 'T12:00:00Z'); d.setUTCDate(d.getUTCDate() - dias);
+  return d.toISOString().slice(0, 10);
+}
+
 /* ---------- cálculo (= privado.compute) ---------- */
 function IGS_round1(x) {
   // round() do Python: meio exato vai para o par.
@@ -183,6 +224,14 @@ function IGS_painel(base, owner, now) {
   var caps = IGS_selectCaptures(Object.keys(base.capturas).map(function (k) { return base.capturas[k]; }), owner, 12, now);
   var ex = base.export, old = base.export_anterior;
   var r = IGS_compute(caps, ex ? ex.followers : [], ex ? ex.following : [], ex && old ? old.followers : null);
+  var hist = base.historico_seguidores;
+  if (ex && hist && hist.some(function (h) { return h.de; })) {
+    // padrão do painel/aviso/Claude: os 7 dias até a exportação mais recente
+    var m = IGS_movimentos(hist, IGS_diasAntes(ex.data, 7), ex.data);
+    r.novos_seguidores = m.entrou; r.deixaram_de_seguir = m.saiu;
+    r.periodo_seguidores = { de: m.de, ate: m.ate, dias: 7 };
+    r.historico_seguidores = hist;
+  }
   r.owner = owner || '';
   r.export_data = ex ? ex.data : null;
   r.para_anotar = IGS_postsParaAnotar(base, now);
@@ -208,5 +257,6 @@ if (typeof module !== 'undefined') {
   module.exports = { IGS_validCapture: IGS_validCapture, IGS_emptyBase: IGS_emptyBase, IGS_mergeCapture: IGS_mergeCapture,
     IGS_mergePosts: IGS_mergePosts, IGS_selectCaptures: IGS_selectCaptures, IGS_parseExport: IGS_parseExport,
     IGS_compute: IGS_compute, IGS_painel: IGS_painel, IGS_postsParaAnotar: IGS_postsParaAnotar,
-    IGS_resumoParaIA: IGS_resumoParaIA, IGS_round1: IGS_round1 };
+    IGS_resumoParaIA: IGS_resumoParaIA, IGS_round1: IGS_round1,
+    IGS_registrarExport: IGS_registrarExport, IGS_movimentos: IGS_movimentos, IGS_diasAntes: IGS_diasAntes };
 }

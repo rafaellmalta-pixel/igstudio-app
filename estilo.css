@@ -61,5 +61,9 @@ padding:12px 14px;font-weight:600;box-shadow:0 4px 18px #0004;display:flex;gap:1
 .aviso button,.btn{border:0;border-radius:10px;background:var(--accent);color:#fff;font:700 14px system-ui,sans-serif;padding:9px 13px;
 text-decoration:none;display:inline-block}
 .destaque{border-color:var(--accent)}.anotar{display:flex;flex-wrap:wrap;gap:8px}
+.periodo{display:flex;flex-wrap:wrap;gap:6px;margin-bottom:8px}.periodo button{border:1px solid var(--line);background:var(--chip);
+color:var(--text);border-radius:999px;padding:6px 12px;font:600 13px system-ui,sans-serif}.periodo button.on{background:var(--accent);
+border-color:var(--accent);color:#fff}.datas{margin-bottom:8px}.datas input{font:14px system-ui,sans-serif;padding:4px;border-radius:8px;
+border:1px solid var(--line);background:var(--card);color:var(--text)}
 .passos{margin:0;padding-left:20px}.passos li{margin:6px 0}.leitura{margin:0 0 10px}.off{color:var(--accent)}
 main{padding-top:max(20px,env(safe-area-inset-top))}
