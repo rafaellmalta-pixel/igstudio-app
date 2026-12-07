@@ -1,6 +1,6 @@
 /* IG Studio (app): mostra o painel. Os dados moram no Drive (texto); aqui fica só uma cópia para abrir rápido e sem internet. */
 (function () {
-  var VERSAO = '0.5.1';
+  var VERSAO = '0.6.0';
   var raiz = document.getElementById('raiz');
   var LS = window.localStorage;
   var MOVIMENTO = !window.matchMedia || !window.matchMedia('(prefers-reduced-motion: reduce)').matches;
@@ -27,6 +27,7 @@
     chevron: '<path d="M9 6l6 6-6 6"/>',
     mais: '<path d="M12 5v14M5 12h14"/>',
     casa: '<path d="M4 10.5L12 4l8 6.5V19a1.5 1.5 0 0 1-1.5 1.5H15v-6h-6v6H5.5A1.5 1.5 0 0 1 4 19z"/>',
+    lupa: '<circle cx="10.5" cy="10.5" r="6.5"/><path d="M15.5 15.5L20 20"/>',
     grade: '<rect x="4" y="4" width="6.5" height="6.5" rx="1.5"/><rect x="13.5" y="4" width="6.5" height="6.5" rx="1.5"/><rect x="4" y="13.5" width="6.5" height="6.5" rx="1.5"/><rect x="13.5" y="13.5" width="6.5" height="6.5" rx="1.5"/>'
   };
   function ico(nome, cls) { return '<svg class="ico ' + (cls || '') + '" viewBox="0 0 24 24" aria-hidden="true">' + ICON[nome] + '</svg>'; }
@@ -318,7 +319,8 @@
     t2 += cartao('Listas',
       (r.deixaram_de_seguir && !hist ? grupo('Deixaram de seguir', r.deixaram_de_seguir, 'down') : '') +
       (r.novos_seguidores && !hist ? grupo('Novos seguidores', r.novos_seguidores, 'up') : '') +
-      grupo('Não seguem de volta', r.nao_seguem_de_volta, '', { vazio: 'Todo mundo que você segue segue você de volta.' }), 'lista-card');
+      grupo('Não seguem de volta', r.nao_seguem_de_volta, '', { vazio: 'Todo mundo que você segue segue você de volta.' }) +
+      (hist ? grupo('Vão e voltam', IGS_vaiVem(hist), '', { fmt: function (k) { return k + ' mudanças'; }, vazio: 'Ninguém entrou e saiu mais de uma vez até agora.' }) : ''), 'lista-card');
 
     // ----- Posts -----
     var posts = r.posts.slice(-12);
@@ -339,8 +341,13 @@
       '<div><b>' + n(r.curtem_sem_seguir.length) + '</b><span>curtem sem seguir você</span></div></div>');
 
     // ----- Pessoas -----
-    var t4 = titulo('Pessoas', 'Toque em alguém para ver a ficha');
+    var t4 = titulo('Pessoas', 'Toque em alguém para ver a ficha') +
+      '<label class="busca">' + ico('lupa') + '<input type="search" id="busca" placeholder="Buscar pelo @" autocomplete="off" autocapitalize="none" spellcheck="false" enterkeyhint="search"></label>' +
+      '<div id="achados"></div>';
     if (r.top_fas && r.top_fas.length) t4 += cartao('Quem mais curte', linhas(r.top_fas, { max: 8, fmt: function (k) { return k + ' de ' + r.n_posts; } }), 'lista-card');
+    var sumidos = IGS_fasSumidos(r.n_posts, r.curtiu || {}, 3);
+    if (sumidos.length) t4 += cartao('Fãs sumidos', linhas(sumidos, { max: 8, fmt: function (k) { return 'curtiu ' + k; } }) +
+      '<p class="note">Curtiam antes e não curtiram nenhum dos seus 3 últimos posts.</p>', 'lista-card');
     t4 += cartao('Listas',
       grupo('Fãs fiéis', r.fieis, '', { vazio: 'Aparece quando alguém curte 3 de cada 4 posts anotados.' }) +
       grupo('Nunca curtiram', r.nunca_curtiram.slice(0, 500), '', { vazio: 'Anote posts para ver quem nunca curtiu.' }) +
@@ -354,7 +361,7 @@
     raiz.innerHTML = ABAS.map(function (a) { return '<div class="tela" data-aba="' + a[0] + '"' + (a[0] === aba ? '' : ' hidden') + '>' + telas[a[0]] + '</div>'; }).join('');
     desenharAbas(r);
     if (hist) ligarPeriodo(r);
-    ligarGrafico(); ligarBarras(); ligarMais(); ligarPessoas(); ligarFoto(o);
+    ligarGrafico(); ligarBarras(); ligarMais(); ligarPessoas(); ligarFoto(o); ligarBusca(r);
   }
 
   // ---------------- abas (embaixo, como nos apps do celular) ----------------
@@ -382,6 +389,28 @@
     var seg = raiz.querySelector('.tela:not([hidden]) .seg'); if (seg && seg._mover) seg._mover();
   }
 
+  // ---------------- busca de pessoa ----------------
+  function ligarBusca(r) {
+    var inp = raiz.querySelector('#busca'), out = raiz.querySelector('#achados');
+    if (!inp) return;
+    var todos = {};
+    [Object.keys(r.curtiu || {}), r.nunca_curtiram, r.nao_seguem_de_volta, r.curtem_sem_seguir].forEach(function (l) { l.forEach(function (u) { todos[u] = 1; }); });
+    (r.historico_seguidores || []).forEach(function (h) { h.entrou.concat(h.saiu).forEach(function (u) { todos[u] = 1; }); });
+    var lista = Object.keys(todos).sort(), t;
+    inp.oninput = function () {
+      clearTimeout(t);
+      t = setTimeout(function () {
+        var q = inp.value.trim().toLowerCase().replace(/^@/, '');
+        if (!q) { out.innerHTML = ''; return; }
+        var achou = lista.filter(function (u) { return u.indexOf(q) >= 0; })
+          .sort(function (a, b) { return (b.indexOf(q) === 0) - (a.indexOf(q) === 0) || a.length - b.length; });
+        out.innerHTML = '<div class="card lista-card achados">' + (achou.length ? linhas(achou, { max: 20 })
+          : '<p class="note sem">Ninguém com "' + esc(q) + '" nas suas listas.</p>') + '</div>';
+        ligarPessoas(); ligarMais();
+      }, 120);
+    };
+  }
+
   // ---------------- ficha da pessoa ----------------
   function ultimaMudanca(u) {
     var h = (R.historico_seguidores || []), entrou = null, saiu = null;
@@ -403,6 +432,7 @@
     if (mud.entrou && (!mud.saiu || mud.entrou > mud.saiu)) fatos.push(['Começou a seguir', 'em ' + dataBR(mud.entrou)]);
     if (mud.saiu && (!mud.entrou || mud.saiu >= mud.entrou)) fatos.push(['Deixou de seguir', 'em ' + dataBR(mud.saiu)]);
     if (r.n_posts) fatos.push(['Curtidas', curtiu.length + ' de ' + r.n_posts + ' posts anotados']);
+    if (IGS_fasSumidos(r.n_posts, (function () { var o = {}; o[u] = curtiu; return o; })(), 3).length) fatos.push(['Fã sumido', 'Parou de curtir os 3 últimos posts']);
     var bolinhas = r.n_posts ? '<div class="pontos" role="img" aria-label="Curtiu ' + curtiu.length + ' de ' + r.n_posts + ' posts">' + r.posts.map(function (x, i) {
       return '<i class="' + (curtiu.indexOf(i) >= 0 ? 'sim' : '') + '" title="' + esc(dataBR(x.data)) + '"></i>';
     }).join('') + '</div><div class="eixo"><span>' + esc(dataBR(r.posts[0].data)) + '</span><span>' + esc(dataBR(r.posts[r.posts.length - 1].data)) + '</span></div>' : '';
@@ -483,6 +513,7 @@
         : '<div class="resumo"><div><b class="up">+' + n(m.entrou.length) + '</b><span>começaram a seguir</span></div>' +
           '<div><b class="down">−' + n(m.saiu.length) + '</b><span>deixaram de seguir</span></div></div>' +
           grupo('Deixaram de seguir', m.saiu, 'down') + grupo('Começaram a seguir', m.entrou, 'up') +
+          (r.n_posts ? grupo('Novos que já curtiram', m.entrou.filter(function (u) { return r.curtiu && r.curtiu[u]; }), 'up', { vazio: 'Ninguém novo curtiu ainda.' }) : '') +
           '<p class="note">' + (sel === 'datas' && de.value === ate.value ? 'Só o dia ' + dataBR(ate.value) : 'De ' + dataBR(sel === 'datas' && de.value ? de.value : m.de) + ' a ' + dataBR(m.ate)) +
           ', ' + m.exportacoes + ' exportaç' + (m.exportacoes > 1 ? 'ões' : 'ão') + '.</p>';
       ligarMais(); ligarPessoas();

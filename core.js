@@ -185,6 +185,32 @@ function IGS_fotosDesde(fotos, desde) {
   return out;
 }
 
+/* ---------- listas extras do app ---------- */
+// Fãs sumidos: curtiram 2+ posts antes e nenhum dos últimos `ultimos` posts (posts em ordem do mais antigo ao mais novo).
+function IGS_fasSumidos(nPosts, curtiu, ultimos) {
+  ultimos = ultimos || 3;
+  if (nPosts < ultimos + 2) return [];
+  var corte = nPosts - ultimos, out = [];
+  Object.keys(curtiu || {}).forEach(function (u) {
+    var antes = 0, depois = 0;
+    curtiu[u].forEach(function (i) { if (i < corte) antes++; else depois++; });
+    if (antes >= 2 && !depois) out.push([u, antes]);
+  });
+  return out.sort(function (a, b) { return b[1] - a[1] || (a[0] < b[0] ? -1 : 1); });
+}
+// Vai e vem: quem já deixou de seguir e voltou (ou o contrário), contando as mudanças no histórico.
+function IGS_vaiVem(hist) {
+  var m = {};
+  (hist || []).forEach(function (h) {
+    if (!h.de) return;
+    h.entrou.forEach(function (u) { m[u] = (m[u] || 0) + 1; });
+    h.saiu.forEach(function (u) { m[u] = (m[u] || 0) + 1; });
+  });
+  return Object.keys(m).filter(function (u) { return m[u] >= 3 || (m[u] >= 2 && (hist || []).some(function (h) { return h.de && h.saiu.indexOf(u) >= 0; })); })
+    .map(function (u) { return [u, m[u]]; })
+    .sort(function (a, b) { return b[1] - a[1] || (a[0] < b[0] ? -1 : 1); });
+}
+
 /* ---------- cálculo (= privado.compute) ---------- */
 function IGS_round1(x) {
   // round() do Python: meio exato vai para o par.
@@ -289,5 +315,6 @@ if (typeof module !== 'undefined') {
     IGS_compute: IGS_compute, IGS_painel: IGS_painel, IGS_postsParaAnotar: IGS_postsParaAnotar,
     IGS_resumoParaIA: IGS_resumoParaIA, IGS_round1: IGS_round1,
     IGS_registrarExport: IGS_registrarExport, IGS_movimentos: IGS_movimentos, IGS_diasAntes: IGS_diasAntes,
-    IGS_fotoValida: IGS_fotoValida, IGS_mergeFotos: IGS_mergeFotos, IGS_fotosDesde: IGS_fotosDesde };
+    IGS_fotoValida: IGS_fotoValida, IGS_mergeFotos: IGS_mergeFotos, IGS_fotosDesde: IGS_fotosDesde,
+    IGS_fasSumidos: IGS_fasSumidos, IGS_vaiVem: IGS_vaiVem };
 }

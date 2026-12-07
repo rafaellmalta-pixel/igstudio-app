@@ -262,3 +262,12 @@ footer{font-size:12px;color:var(--muted);text-align:center;margin:28px 12px 0;li
 @keyframes i-nome{from{opacity:0;transform:translateY(8px)}}
 
 @media (prefers-reduced-motion:reduce){*,*:before,*:after{animation:none!important;transition:none!important}#intro{display:none}}
+
+/* busca de pessoa */
+.busca{display:flex;align-items:center;gap:8px;margin:16px 0 0;padding:0 12px;min-height:44px;border-radius:12px;background:var(--fill);color:var(--muted)}
+.busca .ico{width:18px;height:18px}
+.busca input{flex:1;min-width:0;border:0;background:none;font:400 16px var(--fonte);color:var(--text);outline:none;height:44px}
+.busca input::placeholder{color:var(--muted)}
+.busca:focus-within{box-shadow:0 0 0 2px var(--accent)}
+.achados{margin-top:10px}
+.achados .sem{margin:10px 0}
