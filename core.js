@@ -211,6 +211,96 @@ function IGS_vaiVem(hist) {
     .sort(function (a, b) { return b[1] - a[1] || (a[0] < b[0] ? -1 : 1); });
 }
 
+/* ---------- extras da extensão: data/formato do post, comentários, stories ----------
+   d.tipo: 'igstudio_meta' {post, publicado_em, formato} | 'igstudio_comentarios' {post, contas} | 'igstudio_stories' {story, contas}.
+   A captura de curtidas também pode trazer publicado_em/formato. */
+var IGS_FORMATOS = { foto: 1, carrossel: 1, reels: 1, video: 1 };
+function IGS_limpaContas(lista, dona) {
+  var seen = {}, out = [], me = String(dona || '').toLowerCase();
+  (lista || []).slice(0, 50000).forEach(function (u0) {
+    var u = String(u0).toLowerCase();
+    if (/^[a-z0-9._]{1,30}$/.test(u) && !seen[u] && u !== me) { seen[u] = 1; out.push(u); }
+  });
+  return out.sort();
+}
+function IGS_mergeMeta(base, post, publicado_em, formato) {
+  if (!/^[A-Za-z0-9_-]{1,40}$/.test(post || '')) return false;
+  base.meta = base.meta || {};
+  var m = base.meta[post] = base.meta[post] || {};
+  if (typeof publicado_em === 'string' && /^\d{4}-\d{2}-\d{2}T/.test(publicado_em) && !isNaN(IGS_parseDate(publicado_em))) m.publicado_em = publicado_em;
+  if (IGS_FORMATOS[formato]) m.formato = formato;
+  return true;
+}
+function IGS_mergeExtra(base, d, dona) {
+  if (!d || typeof d !== 'object' || typeof d.capturado_em !== 'string') return null;
+  if (d.tipo === 'igstudio_meta') return IGS_mergeMeta(base, d.post, d.publicado_em, d.formato) ? 'meta' : null;
+  if (d.tipo === 'igstudio_comentarios') {
+    if (!/^[A-Za-z0-9_-]{1,40}$/.test(d.post || '') || !Array.isArray(d.contas)) return null;
+    base.comentarios = base.comentarios || {};
+    var cur = base.comentarios[d.post], contas = IGS_limpaContas(d.contas, dona);
+    if (!cur || d.capturado_em > cur.capturado_em) base.comentarios[d.post] = { capturado_em: d.capturado_em, contas: contas };
+    return 'comentarios';
+  }
+  if (d.tipo === 'igstudio_stories') {
+    if (!/^\d{1,30}$/.test(String(d.story || '')) || !Array.isArray(d.contas)) return null;
+    base.stories = base.stories || {};
+    var s = base.stories[d.story], vs = IGS_limpaContas(d.contas, dona);
+    // a lista de quem viu só cresce: junta com o que já tinha
+    if (s) { var j = {}; s.contas.concat(vs).forEach(function (u) { j[u] = 1; }); vs = Object.keys(j).sort(); }
+    base.stories[d.story] = { capturado_em: s && s.capturado_em < d.capturado_em ? s.capturado_em : d.capturado_em, contas: vs };
+    return 'stories';
+  }
+  return null;
+}
+
+/* Melhor dia/horário: média de curtidas por dia da semana e por período do dia (horário de Brasília). */
+var IGS_DIAS = ['domingo', 'segunda', 'terça', 'quarta', 'quinta', 'sexta', 'sábado'];
+function IGS_periodoDoDia(h) { return h < 6 ? 'madrugada' : h < 12 ? 'manhã' : h < 18 ? 'tarde' : 'noite'; }
+function IGS_melhorHorario(posts, minimo) {
+  var com = posts.filter(function (p) { return p.publicado_em; });
+  if (com.length < (minimo || 6)) return { n: com.length, pronto: false };
+  var geral = com.reduce(function (a, p) { return a + p.curtidas; }, 0) / com.length;
+  function agrupa(chave) {
+    var g = {};
+    com.forEach(function (p) {
+      var d = new Date(IGS_parseDate(p.publicado_em).getTime() - 3 * 3600e3), k = chave(d);
+      (g[k] = g[k] || []).push(p.curtidas);
+    });
+    return Object.keys(g).map(function (k) {
+      var v = g[k], m = v.reduce(function (a, b) { return a + b; }, 0) / v.length;
+      return { nome: k, n: v.length, media: IGS_round1(m), vs_media: IGS_round1(100 * (m / geral - 1)) };
+    }).sort(function (a, b) { return b.media - a.media; });
+  }
+  var combos = agrupa(function (d) { return IGS_DIAS[d.getUTCDay()] + ' à ' + IGS_periodoDoDia(d.getUTCHours()); })
+    .map(function (c) { c.nome = c.nome.replace('à manhã', 'de manhã').replace('à madrugada', 'de madrugada'); return c; });
+  var melhor = combos.filter(function (c) { return c.n >= 2; })[0] || null;
+  return { n: com.length, pronto: true, media: IGS_round1(geral), melhor: melhor,
+    por_dia: agrupa(function (d) { return IGS_DIAS[d.getUTCDay()]; }),
+    por_periodo: agrupa(function (d) { return IGS_periodoDoDia(d.getUTCHours()); }) };
+}
+function IGS_porFormato(posts) {
+  var g = {};
+  posts.forEach(function (p) { if (p.formato) (g[p.formato] = g[p.formato] || []).push(p.curtidas); });
+  return Object.keys(g).map(function (k) {
+    var v = g[k]; return { formato: k, n: v.length, media: IGS_round1(v.reduce(function (a, b) { return a + b; }, 0) / v.length) };
+  }).sort(function (a, b) { return b.media - a.media; });
+}
+/* Dia (YYYY-MM-DD) no horário de Brasília de uma data ISO; post às 23h de domingo fica no domingo. */
+function IGS_diaBRT(v) {
+  v = String(v || '');
+  if (/^\d{4}-\d{2}-\d{2}$/.test(v)) return v;
+  var t = IGS_parseDate(v).getTime();
+  return isNaN(t) ? v.slice(0, 10) : new Date(t - 3 * 3600e3).toISOString().slice(0, 10);
+}
+/* Posição de um post entre os dos últimos `dias` (1 = melhor). */
+function IGS_rankPost(posts, i, dias) {
+  var alvo = posts[i]; if (!alvo) return null;
+  var lim = alvo.quando_ms - (dias || 30) * 864e5;
+  var janela = posts.filter(function (p) { return p.quando_ms >= lim && p.quando_ms <= alvo.quando_ms; });
+  var pos = 1 + janela.filter(function (p) { return p.curtidas > alvo.curtidas; }).length;
+  return { posicao: pos, de: janela.length };
+}
+
 /* ---------- cálculo (= privado.compute) ---------- */
 function IGS_round1(x) {
   // round() do Python: meio exato vai para o par.
@@ -288,6 +378,48 @@ function IGS_painel(base, owner, now) {
   // ficha de cada pessoa no app: em quais posts (índice em r.posts) ela curtiu
   r.curtiu = {};
   caps.forEach(function (c, i) { c.contas.forEach(function (u) { (r.curtiu[u] = r.curtiu[u] || []).push(i); }); });
+  // data e formato de cada post (extensão), posição do último post
+  var meta = base.meta || {};
+  // (fica fora de r.posts, que é igual ao do Python)
+  var extra = r.posts.map(function (p, i) {
+    var m = meta[p.post] || {};
+    return { curtidas: p.curtidas, publicado_em: m.publicado_em || null, formato: m.formato || null,
+      quando_ms: (m.publicado_em ? IGS_parseDate(m.publicado_em) : caps[i].quando).getTime() };
+  });
+  r.ranks = extra.map(function (x, i) { return IGS_rankPost(extra, i, 30); });
+  r.horario = IGS_melhorHorario(extra, 6);
+  r.formatos = IGS_porFormato(extra);
+  r.ultimo_rank = r.ranks.length ? r.ranks[r.ranks.length - 1] : null;
+  // datas dos posts conhecidos (metas: posts por semana)
+  var lim120 = (now || new Date()).getTime() - 120 * 864e5;
+  r.posts_datas = Object.keys(base.posts_conhecidos).map(function (c) {
+    return IGS_diaBRT((meta[c] && meta[c].publicado_em) || base.posts_conhecidos[c]);
+  }).filter(function (d) { return IGS_parseDate(d + 'T12:00:00Z').getTime() >= lim120; }).sort();
+  // comentários: quem comenta (só dos posts dentro da janela)
+  var noPainel = {}; r.posts.forEach(function (p) { noPainel[p.post] = 1; });
+  var com = base.comentarios || {}, cnt = {};
+  r.n_posts_comentarios = 0;
+  Object.keys(com).forEach(function (c) {
+    if (!noPainel[c]) return;
+    r.n_posts_comentarios++;
+    com[c].contas.forEach(function (u) { cnt[u] = (cnt[u] || 0) + 1; });
+  });
+  r.comentou = cnt;
+  r.quem_comenta = Object.keys(cnt).map(function (u) { return [u, cnt[u]]; })
+    .sort(function (a, b) { return b[1] - a[1] || (a[0] < b[0] ? -1 : 1); }).slice(0, 30);
+  // stories: quem viu (últimas 12 semanas), do mais antigo ao mais novo
+  var lim12 = (now || new Date()).getTime() - 84 * 864e5, st = base.stories || {};
+  var lista = Object.keys(st).filter(function (k) { return IGS_parseDate(st[k].capturado_em).getTime() >= lim12; })
+    .sort(function (a, b) { return st[a].capturado_em < st[b].capturado_em ? -1 : 1; });
+  r.stories = lista.map(function (k) { return { id: k, data: IGS_ddmmBRT(IGS_parseDate(st[k].capturado_em)), n: st[k].contas.length }; });
+  r.viu = {};
+  lista.forEach(function (k, i) { st[k].contas.forEach(function (u) { (r.viu[u] = r.viu[u] || []).push(i); }); });
+  r.top_stories = Object.keys(r.viu).map(function (u) { return [u, r.viu[u].length]; })
+    .sort(function (a, b) { return b[1] - a[1] || (a[0] < b[0] ? -1 : 1); }).slice(0, 30);
+  r.veem_mas_nao_curtem = r.n_posts && lista.length >= 2 ? Object.keys(r.viu).filter(function (u) {
+    return r.viu[u].length >= Math.max(2, Math.ceil(lista.length / 2)) && !r.curtiu[u];
+  }).sort() : [];
+  r.pararam_de_ver = IGS_fasSumidos(lista.length, r.viu, 3);
   r.owner = owner || '';
   r.export_data = ex ? ex.data : null;
   r.para_anotar = IGS_postsParaAnotar(base, now);
@@ -305,7 +437,10 @@ function IGS_resumoParaIA(p) {
     nao_seguem_de_volta: p.nao_seguem_de_volta.length,
     novos_seguidores: p.novos_seguidores ? p.novos_seguidores.length : null,
     deixaram_de_seguir: p.deixaram_de_seguir ? p.deixaram_de_seguir.length : null,
-    curtem_sem_seguir: p.curtem_sem_seguir.length
+    curtem_sem_seguir: p.curtem_sem_seguir.length,
+    melhor_horario: p.horario && p.horario.pronto && p.horario.melhor ? p.horario.melhor : null,
+    formatos: p.formatos || [],
+    stories_anotados: p.stories ? p.stories.length : 0
   };
 }
 
@@ -316,5 +451,7 @@ if (typeof module !== 'undefined') {
     IGS_resumoParaIA: IGS_resumoParaIA, IGS_round1: IGS_round1,
     IGS_registrarExport: IGS_registrarExport, IGS_movimentos: IGS_movimentos, IGS_diasAntes: IGS_diasAntes,
     IGS_fotoValida: IGS_fotoValida, IGS_mergeFotos: IGS_mergeFotos, IGS_fotosDesde: IGS_fotosDesde,
-    IGS_fasSumidos: IGS_fasSumidos, IGS_vaiVem: IGS_vaiVem };
+    IGS_fasSumidos: IGS_fasSumidos, IGS_vaiVem: IGS_vaiVem,
+    IGS_mergeExtra: IGS_mergeExtra, IGS_mergeMeta: IGS_mergeMeta, IGS_melhorHorario: IGS_melhorHorario,
+    IGS_porFormato: IGS_porFormato, IGS_rankPost: IGS_rankPost, IGS_diaBRT: IGS_diaBRT };
 }

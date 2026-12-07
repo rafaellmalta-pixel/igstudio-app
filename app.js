@@ -1,6 +1,6 @@
 /* IG Studio (app): mostra o painel. Os dados moram no Drive (texto); aqui fica só uma cópia para abrir rápido e sem internet. */
 (function () {
-  var VERSAO = '0.6.1';
+  var VERSAO = '0.7.0';
   var raiz = document.getElementById('raiz');
   var LS = window.localStorage;
   var MOVIMENTO = !window.matchMedia || !window.matchMedia('(prefers-reduced-motion: reduce)').matches;
@@ -29,7 +29,12 @@
     casa: '<path d="M4 10.5L12 4l8 6.5V19a1.5 1.5 0 0 1-1.5 1.5H15v-6h-6v6H5.5A1.5 1.5 0 0 1 4 19z"/>',
     lupa: '<circle cx="10.5" cy="10.5" r="6.5"/><path d="M15.5 15.5L20 20"/>',
     calendario: '<rect x="3.5" y="5" width="17" height="15.5" rx="3"/><path d="M3.5 10h17M8 3v4M16 3v4"/>',
-    grade: '<rect x="4" y="4" width="6.5" height="6.5" rx="1.5"/><rect x="13.5" y="4" width="6.5" height="6.5" rx="1.5"/><rect x="4" y="13.5" width="6.5" height="6.5" rx="1.5"/><rect x="13.5" y="13.5" width="6.5" height="6.5" rx="1.5"/>'
+    grade: '<rect x="4" y="4" width="6.5" height="6.5" rx="1.5"/><rect x="13.5" y="4" width="6.5" height="6.5" rx="1.5"/><rect x="4" y="13.5" width="6.5" height="6.5" rx="1.5"/><rect x="13.5" y="13.5" width="6.5" height="6.5" rx="1.5"/>',
+    varinha: '<path d="M4 20L15 9M13 7l4 4"/><path d="M18 3v3M16.5 4.5h3M20 9v2M19 10h2M9 3v2M8 4h2"/>',
+    menos: '<path d="M5 12h14"/>',
+    lapis: '<path d="M4 20h4L19 9l-4-4L4 16z"/><path d="M13.5 6.5l4 4"/>',
+    baixar: '<path d="M12 4v11M7 10.5l5 5 5-5M5 20h14"/>',
+    enviar: '<path d="M12 15V4M7 8.5l5-5 5 5"/><path d="M5 13v5.5A1.5 1.5 0 0 0 6.5 20h11a1.5 1.5 0 0 0 1.5-1.5V13"/>'
   };
   function ico(nome, cls) { return '<svg class="ico ' + (cls || '') + '" viewBox="0 0 24 24" aria-hidden="true">' + ICON[nome] + '</svg>'; }
 
@@ -64,6 +69,9 @@
   function chamar(corpo) {
     var c = cfg();
     if (/^\.\/teste\//.test(c.u) && corpo.acao === 'fotos_ler') return fetch('./teste/fotos.json', { cache: 'no-store' }).then(function (r) { return r.ok ? r.json() : { ok: true, fotos: {} }; });
+    if (/^\.\/teste\//.test(c.u) && corpo.acao === 'editar_foto') return new Promise(function (ok) { // teste: devolve a mesma foto
+      setTimeout(function () { ok({ ok: true, imagem: corpo.imagem, estilo: corpo.estilo, rotulo_ia: corpo.estilo !== 'realista', restantes: 14 }); }, 1500);
+    });
     if (/^\.\/teste\//.test(c.u)) return fetch(c.u, { cache: 'no-store' }).then(function (r) { return r.json(); }).then(function (pn) { return { ok: true, painel: pn, msg: 'Recebido ✓ (teste)' }; });
     corpo.token = c.k;
     return fetch(c.u, { method: 'POST', headers: { 'Content-Type': 'text/plain;charset=utf-8' }, body: JSON.stringify(corpo) })
@@ -111,7 +119,7 @@
   var t; function carregarDepois() { clearTimeout(t); t = setTimeout(carregar, 800); }
 
   // ---------------- peças ----------------
-  var ABAS = [['resumo', 'Resumo', 'casa'], ['seguidores', 'Seguidores', 'gente'], ['posts', 'Posts', 'grade'], ['pessoas', 'Pessoas', 'coracao']];
+  var ABAS = [['resumo', 'Resumo', 'casa'], ['seguidores', 'Seguidores', 'gente'], ['posts', 'Posts', 'grade'], ['pessoas', 'Pessoas', 'coracao'], ['fotos', 'Fotos', 'varinha']];
   var aba = LS.getItem('igs_aba') || 'resumo', R = null;
   function toque() { try { if (navigator.vibrate) navigator.vibrate(8); } catch (e) {} }
 
@@ -243,7 +251,9 @@
     } else if (r.export_data) f.push('Você tem ' + n(r.seguidores) + ' seguidores.');
     if (r.n_posts >= 2) {
       var u = r.posts[r.posts.length - 1], m = r.media_curtidas;
-      f.push('Seu último post teve ' + n(u.curtidas) + ' curtidas, ' +
+      var rk = r.ultimo_rank;
+      if (rk && rk.de >= 3 && rk.posicao <= 3) f.push('Seu último post teve ' + n(u.curtidas) + ' curtidas: ' + (rk.posicao === 1 ? 'o melhor' : 'o ' + rk.posicao + 'º melhor') + ' dos últimos 30 dias.');
+      else f.push('Seu último post teve ' + n(u.curtidas) + ' curtidas, ' +
         (u.curtidas > m * 1.1 ? 'acima da' : u.curtidas < m * 0.9 ? 'abaixo da' : 'perto da') + ' sua média de ' + n(Math.round(m)) + '.');
     } else if (r.n_posts === 1) f.push('Seu primeiro post anotado teve ' + n(r.posts[0].curtidas) + ' curtidas.');
     return f.join(' ') || 'Seu painel começa quando a primeira exportação chegar.';
@@ -276,10 +286,227 @@
   function paraAnotar(r) {
     if (!r.para_anotar || !r.para_anotar.length) return '';
     return cartao('Para anotar', '<div class="anotar">' + r.para_anotar.map(function (code) {
-      return '<a class="pilula" href="https://www.instagram.com/p/' + encodeURIComponent(code) + '/liked_by/" target="_blank" rel="noopener">' +
+      return '<a class="pilula" href="https://www.instagram.com/p/' + encodeURIComponent(code) + '/?igs=1" target="_blank" rel="noopener">' +
         ico('coracao') + 'Post ' + esc(code.slice(0, 6)) + '</a>';
-    }).join('') + '</div><p class="note">Abra no Firefox, role a lista de curtidas até o fim e toque em <b>Enviar</b>.</p>', 'destaque',
+    }).join('') + '</div><p class="note">Abra no Firefox, toque nas curtidas do post, role a lista até o fim e toque em <b>Enviar</b>.</p>', 'destaque',
       r.para_anotar.length + (r.para_anotar.length > 1 ? ' posts' : ' post'));
+  }
+
+  // ---------------- metas (ficam no celular) ----------------
+  function metas() { try { return JSON.parse(LS.getItem('igs_metas') || 'null') || { posts: 3, seg: null }; } catch (e) { return { posts: 3, seg: null }; } }
+  function hojeISO() { var d = new Date(); return iso(d.getFullYear(), d.getMonth(), d.getDate()); }
+  function segundaDe(d) { // segunda-feira da semana de d (YYYY-MM-DD)
+    var x = new Date(d + 'T12:00:00Z'), dw = (x.getUTCDay() + 6) % 7;
+    return new Date(x.getTime() - dw * 864e5).toISOString().slice(0, 10);
+  }
+  function semanas(datas, alvo) {
+    var porSem = {}; (datas || []).forEach(function (d) { var s = segundaDe(d); porSem[s] = (porSem[s] || 0) + 1; });
+    var atual = segundaDe(hojeISO()), nesta = porSem[atual] || 0, seq = 0;
+    var s = nesta >= alvo ? atual : IGS_diasAntes(atual, 7);
+    for (var i = 0; i < 17 && (porSem[s] || 0) >= alvo; i++) { seq++; s = IGS_diasAntes(s, 7); }
+    return { nesta: nesta, seguidas: seq };
+  }
+  function ritmoSeguidores(hist) { // seguidores por dia, nos últimos ~30 dias
+    if (!hist || hist.length < 2) return null;
+    var fim = hist[hist.length - 1], lim = IGS_diasAntes(fim.data, 30), ini = hist[0];
+    for (var i = hist.length - 1; i >= 0; i--) if (hist[i].data <= lim) { ini = hist[i]; break; }
+    var dias = (new Date(fim.data) - new Date(ini.data)) / 864e5;
+    return dias >= 3 ? (fim.total - ini.total) / dias : null;
+  }
+  function cartaoMetas(r) {
+    var m = metas(), sem = semanas(r.posts_datas, m.posts), h = '';
+    var pontos = ''; for (var i = 0; i < Math.max(m.posts, sem.nesta); i++) pontos += '<i class="' + (i < sem.nesta ? 'sim' : '') + '"></i>';
+    h += '<div class="meta"><div class="meta-t"><span>Posts nesta semana</span><b>' + sem.nesta + ' de ' + m.posts + '</b></div>' +
+      '<div class="meta-p" role="img" aria-label="' + sem.nesta + ' de ' + m.posts + ' posts">' + pontos + '</div>' +
+      '<p class="note">' + (sem.nesta >= m.posts ? 'Meta da semana batida ✓ ' : 'Falta' + (m.posts - sem.nesta > 1 ? 'm ' : ' ') + (m.posts - sem.nesta) + ' até domingo. ') +
+      (sem.seguidas > 1 ? sem.seguidas + ' semanas seguidas batendo a meta.' : sem.seguidas === 1 ? '1 semana batendo a meta.' : '') + '</p></div>';
+    if (m.seg && r.seguidores != null) {
+      var falta = m.seg - r.seguidores, rit = ritmoSeguidores(r.historico_seguidores);
+      var pct = Math.max(0, Math.min(100, 100 * r.seguidores / m.seg));
+      h += '<div class="meta"><div class="meta-t"><span>Meta de seguidores</span><b>' + n(r.seguidores) + ' de ' + n(m.seg) + '</b></div>' +
+        '<div class="meta-barra"><i style="width:' + pct.toFixed(1) + '%"></i></div><p class="note">' +
+        (falta <= 0 ? 'Meta batida ✓ Hora de escolher a próxima.' : 'Faltam ' + n(falta) + '. ' +
+          (rit * 7 >= 1 ? 'No ritmo atual (' + (rit >= 1 ? '+' + n(Math.round(rit)) + ' por dia' : '+' + n(Math.round(rit * 7)) + ' por semana') + '), chega em ' + prazo(falta / rit) + '.'
+            : 'No ritmo dos últimos 30 dias ainda não dá para prever quando.')) + '</p></div>';
+    }
+    return cartao('Metas', h, 'metas', '<button type="button" class="link" id="metas-ed">' + ico('lapis') + 'Editar</button>');
+  }
+  function prazo(dias) {
+    if (dias < 10) return 'uns ' + Math.max(1, Math.round(dias)) + ' dias';
+    if (dias < 70) return 'umas ' + Math.round(dias / 7) + ' semanas';
+    if (dias < 730) return 'uns ' + Math.round(dias / 30) + ' meses';
+    return 'mais de 2 anos';
+  }
+  function editarMetas(r) {
+    var m = metas(), dlg = document.getElementById('ficha');
+    var seg = m.seg || Math.ceil(((r.seguidores || 0) + 50) / 50) * 50;
+    function passo(id, rot, v, sub) {
+      return '<div class="passo-n"><div><b>' + rot + '</b>' + (sub ? '<small>' + sub + '</small>' : '') + '</div>' +
+        '<button type="button" data-d="-1" data-c="' + id + '" aria-label="Menos">' + ico('menos') + '</button>' +
+        '<output id="' + id + '">' + n(v) + '</output>' +
+        '<button type="button" data-d="1" data-c="' + id + '" aria-label="Mais">' + ico('mais') + '</button></div>';
+    }
+    dlg.innerHTML = '<h2 class="cal-t">Suas metas</h2>' + passo('mp', 'Posts por semana', m.posts, 'de segunda a domingo') +
+      '<label class="chave"><input type="checkbox" id="ms-on"' + (m.seg ? ' checked' : '') + '><span>Meta de seguidores</span></label>' +
+      '<div id="ms-box"' + (m.seg ? '' : ' hidden') + '>' + passo('ms', 'Chegar a', seg, 'hoje: ' + n(r.seguidores)) + '</div>' +
+      '<button type="button" class="botao" id="metas-ok">Salvar</button><button type="button" class="botao sec" data-fechar>Cancelar</button>';
+    var v = { mp: m.posts, ms: seg };
+    dlg.querySelectorAll('[data-c]').forEach(function (b) {
+      b.onclick = function () {
+        var c = b.getAttribute('data-c'), d = +b.getAttribute('data-d');
+        v[c] = c === 'mp' ? Math.max(1, Math.min(14, v[c] + d)) : Math.max(50, Math.round(v[c] / 50) * 50 + d * 50);
+        dlg.querySelector('#' + c).textContent = n(v[c]); toque();
+      };
+    });
+    var on = dlg.querySelector('#ms-on');
+    on.onchange = function () { dlg.querySelector('#ms-box').hidden = !on.checked; };
+    dlg.querySelector('#metas-ok').onclick = function () {
+      LS.setItem('igs_metas', JSON.stringify({ posts: v.mp, seg: on.checked ? v.ms : null }));
+      var el = raiz.querySelector('.bloco .metas'); if (el) el.closest('.bloco').outerHTML = cartaoMetas(r);
+      ligarMetas(r); fecharFicha(); aviso('Metas salvas ✓', 2500);
+    };
+    dlg.querySelector('[data-fechar]').onclick = function () { fecharFicha(); };
+    dlg.onclick = function (e) { if (e.target === dlg) fecharFicha(); };
+    toque();
+    if (dlg.showModal) dlg.showModal(); else dlg.setAttribute('open', '');
+  }
+  function ligarMetas(r) { var b = raiz.querySelector('#metas-ed'); if (b) b.onclick = function () { editarMetas(r); }; }
+
+  // ---------------- horário, formato, comentários, stories ----------------
+  var NOME_FORMATO = { foto: 'Foto', carrossel: 'Carrossel', reels: 'Reels', video: 'Vídeo' };
+  function barrinhas(itens, rotulo) {
+    var mx = Math.max.apply(null, itens.map(function (x) { return x.media; }).concat([1]));
+    return '<div class="hbarras">' + itens.map(function (x, i) {
+      return '<div class="hb' + (i === 0 ? ' top' : '') + '"><span class="hb-n">' + esc(rotulo(x)) + '</span><span class="hb-b"><i style="width:' +
+        (100 * x.media / mx).toFixed(1) + '%"></i></span><span class="hb-v">' + n(Math.round(x.media)) + '<small> · ' + x.n + (x.n > 1 ? ' posts' : ' post') + '</small></span></div>';
+    }).join('') + '</div>';
+  }
+  function cartaoHorario(r) {
+    var h = r.horario;
+    if (!h) return '';
+    if (!h.pronto) return cartao('Melhor dia e horário', '<p class="vazio-t">Faltam ' + (6 - h.n) + ' post' + (6 - h.n > 1 ? 's' : '') + ' com data.</p>' +
+      '<p class="note">Precisa de 6 posts com dia e hora para comparar; agora tem ' + h.n + '. A data é anotada sozinha quando você abre um post pelo botão "Para anotar".</p>');
+    var c = h.melhor ? '<p class="destaque-t">' + esc(h.melhor.nome.charAt(0).toUpperCase() + h.melhor.nome.slice(1)) + '</p>' +
+      '<p class="note sub">' + (h.melhor.vs_media > 0 ? '+' + String(h.melhor.vs_media).replace('.', ',') + '% de curtidas em relação à sua média' : 'Perto da sua média') + ', em ' + h.melhor.n + ' posts.</p>'
+      : '<p class="note sub">Ainda não tem 2 posts no mesmo dia e período para apontar um melhor.</p>';
+    return cartao('Melhor dia e horário', c + '<h3 class="mini">Por período</h3>' + barrinhas(h.por_periodo, function (x) { return x.nome.charAt(0).toUpperCase() + x.nome.slice(1); }) +
+      '<h3 class="mini">Por dia</h3>' + barrinhas(h.por_dia, function (x) { return x.nome.charAt(0).toUpperCase() + x.nome.slice(1, 3); }) +
+      '<p class="note">Média de curtidas, no horário de Brasília. É tendência, não regra: poucos posts mudam muito a conta.</p>');
+  }
+  function cartaoFormatos(r) {
+    var f = r.formatos || [];
+    if (!f.length) return '';
+    return cartao('Formato que mais rende', (f.length > 1 ? '<p class="destaque-t">' + NOME_FORMATO[f[0].formato] + '</p><p class="note sub">' +
+      n(Math.round(100 * (f[0].media / f[1].media - 1))) + '% mais curtidas que ' + NOME_FORMATO[f[1].formato].toLowerCase() + ', em média.</p>'
+      : '<p class="note sub">Só tem ' + NOME_FORMATO[f[0].formato].toLowerCase() + ' anotado até agora. Quando tiver outro formato, dá para comparar.</p>') +
+      barrinhas(f, function (x) { return NOME_FORMATO[x.formato] || x.formato; }));
+  }
+  function cartaoComentarios(r) {
+    if (!r.n_posts) return '';
+    if (!r.n_posts_comentarios) return cartao('Quem comenta', '<p class="note">Para ver quem comenta: no Firefox, abra os comentários de um post seu, role até o fim e toque em <b>Enviar</b>.</p>');
+    return cartao('Quem comenta', linhas(r.quem_comenta, { max: 8, fmt: function (k) { return k + ' de ' + r.n_posts_comentarios; } }) +
+      '<p class="note">Em ' + r.n_posts_comentarios + ' post' + (r.n_posts_comentarios > 1 ? 's' : '') + ' com comentários anotados.</p>', 'lista-card');
+  }
+  function cartaoStories(r) {
+    var st = r.stories || [];
+    if (!st.length) return cartao('Stories', '<p class="note">Para ver quem assiste: no Firefox, abra seu story, toque em <b>Visto por</b>, role a lista até o fim e toque em <b>Enviar</b>. Faça isso antes do story sumir (24 h).</p>');
+    var media = st.reduce(function (a, s) { return a + s.n; }, 0) / st.length;
+    return cartao('Stories', '<div class="metricas"><div><b>' + st.length + '</b><span>stories anotados (12 semanas)</span></div>' +
+      '<div><b>' + n(Math.round(media)) + '</b><span>pessoas viram, em média</span></div></div>' +
+      '<h3 class="mini">Quem mais vê</h3>' + linhas(r.top_stories, { max: 8, fmt: function (k) { return k + ' de ' + st.length; } }) +
+      grupo('Veem mas não curtem', r.veem_mas_nao_curtem || [], '', { vazio: 'Aparece com 2 ou mais stories anotados.' }) +
+      grupo('Pararam de ver', r.pararam_de_ver || [], 'down', { fmt: function (k) { return 'viu ' + k; }, vazio: 'Ninguém parou de ver seus 3 últimos stories.' }), 'lista-card');
+  }
+
+  // ---------------- edição de foto (Gemini, pela nuvem) ----------------
+  var ESTILOS = [['realista', 'Realista', 'Retoque leve, pele com textura, cor natural'], ['retrato_natural', 'Retrato natural', 'Luz suave de janela, sem cara de filtro'],
+    ['janela', 'Janela', 'Luz lateral de janela, sombras macias'], ['golden_hour', 'Golden hour', 'Luz quente de fim de tarde'], ['dramatico', 'Dramático', 'Contraste forte, fundo escuro, clima de pintura']];
+  function telaFotos() {
+    var est = LS.getItem('igs_estilo') || 'realista';
+    return titulo('Fotos', 'Edite uma foto com IA no estilo que escolher') +
+      cartao('', '<label class="escolher" id="f-escolher"><input type="file" accept="image/*" id="f-in" hidden>' +
+        '<span class="f-vazio">' + ico('camera') + '<b>Escolher foto</b><small>da galeria ou da câmera</small></span><img id="f-antes" alt="Foto escolhida" hidden></label>' +
+        '<h3 class="mini">Estilo</h3><div class="chips" role="radiogroup" aria-label="Estilo">' + ESTILOS.map(function (e) {
+          return '<button type="button" role="radio" data-e="' + e[0] + '" aria-checked="' + (e[0] === est) + '">' + e[1] + '</button>';
+        }).join('') + '</div><p class="note" id="f-desc"></p>' +
+        '<h3 class="mini">Pedido extra <small>(opcional)</small></h3><textarea id="f-extra" rows="2" maxlength="300" placeholder="Ex.: tirar o fio do fundo, deixar o céu mais azul"></textarea>' +
+        '<button type="button" class="botao" id="f-ir" disabled>' + ico('varinha') + 'Editar foto</button>', 'fotos-card') +
+      '<div id="f-res"></div>' +
+      '<p class="note centro">Rosto e corpo ficam iguais: a IA só mexe em luz, cor e fundo. Nada é postado sozinho.</p>';
+  }
+  function prepararFoto(arq) { // reduz para no máximo 1600 px e JPEG (cabe no envio)
+    return new Promise(function (ok, erro) {
+      var img = new Image(), url = URL.createObjectURL(arq);
+      img.onload = function () {
+        var k = Math.min(1, 1600 / Math.max(img.width, img.height)), cv = document.createElement('canvas');
+        cv.width = Math.round(img.width * k); cv.height = Math.round(img.height * k);
+        cv.getContext('2d').drawImage(img, 0, 0, cv.width, cv.height);
+        URL.revokeObjectURL(url);
+        var q = 0.9, d = cv.toDataURL('image/jpeg', q);
+        while (d.length > 1800000 && q > 0.5) { q -= 0.1; d = cv.toDataURL('image/jpeg', q); }
+        ok(d);
+      };
+      img.onerror = function () { URL.revokeObjectURL(url); erro(); };
+      img.src = url;
+    });
+  }
+  function dataURLparaArquivo(d, nome) {
+    var p = d.split(','), mime = p[0].match(/:(.*?);/)[1], b = atob(p[1]), u = new Uint8Array(b.length);
+    for (var i = 0; i < b.length; i++) u[i] = b.charCodeAt(i);
+    return new File([u], nome, { type: mime });
+  }
+  function ligarFotos() {
+    var inp = raiz.querySelector('#f-in'); if (!inp) return;
+    var antes = raiz.querySelector('#f-antes'), vazio = raiz.querySelector('.f-vazio'), ir = raiz.querySelector('#f-ir');
+    var desc = raiz.querySelector('#f-desc'), res = raiz.querySelector('#f-res'), escolhida = null;
+    var est = LS.getItem('igs_estilo') || 'realista';
+    function descrever() { ESTILOS.forEach(function (e) { if (e[0] === est) desc.textContent = e[2] + '.'; }); }
+    descrever();
+    raiz.querySelectorAll('.chips [data-e]').forEach(function (b) {
+      b.onclick = function () {
+        est = b.getAttribute('data-e'); LS.setItem('igs_estilo', est); toque(); descrever();
+        raiz.querySelectorAll('.chips [data-e]').forEach(function (x) { x.setAttribute('aria-checked', x === b ? 'true' : 'false'); });
+      };
+    });
+    inp.onchange = function () {
+      var arq = inp.files && inp.files[0]; if (!arq) return;
+      prepararFoto(arq).then(function (d) {
+        escolhida = d; antes.src = d; antes.hidden = false; vazio.hidden = true; ir.disabled = false; res.innerHTML = '';
+      }, function () { aviso('Não consegui abrir essa foto.', 4000); });
+    };
+    ir.onclick = function () {
+      if (!escolhida) return;
+      ir.disabled = true; ir.classList.add('carregando'); ir.lastChild.textContent = 'Editando… (uns 20 segundos)'; toque();
+      chamar({ acao: 'editar_foto', imagem: escolhida, estilo: est, extra: raiz.querySelector('#f-extra').value }).then(function (r) {
+        if (!r || !r.ok) {
+          res.innerHTML = cartao('', '<p class="vazio-t">' + (r && r.erro === 'sem_chave' ? 'A edição ainda não foi ligada' : 'Não deu certo') + '</p><p class="note">' +
+            esc(r && r.erro === 'sem_chave' ? 'Falta uma configuração na nuvem. Avise o Rafael.' : (r && r.msg) || 'Tente de novo daqui a pouco.') + '</p>');
+          return;
+        }
+        var nome = 'ig-studio-' + est + '-' + Date.now() + '.' + (/png/.test(r.imagem.slice(0, 30)) ? 'png' : 'jpg');
+        var podeCompartilhar = false;
+        try { podeCompartilhar = !!(navigator.canShare && navigator.canShare({ files: [dataURLparaArquivo(r.imagem, nome)] })); } catch (e) {}
+        res.innerHTML = cartao('Resultado', '<div class="seg duas" role="tablist"><button type="button" role="tab" data-v="depois" aria-selected="true">Depois</button>' +
+          '<button type="button" role="tab" data-v="antes" aria-selected="false">Antes</button></div>' +
+          '<img class="f-res" id="f-img" src="' + r.imagem + '" alt="Foto editada">' +
+          (podeCompartilhar ? '<button type="button" class="botao" id="f-comp">' + ico('enviar') + 'Compartilhar (Instagram, WhatsApp…)</button>' : '') +
+          '<a class="botao' + (podeCompartilhar ? ' sec' : '') + '" id="f-baixar" href="' + r.imagem + '" download="' + nome + '">' + ico('baixar') + 'Salvar no celular</a>' +
+          (r.rotulo_ia ? '<p class="note">Esse estilo muda a luz de verdade: ao postar, ligue <b>Rótulo de IA</b> em Configurações avançadas.</p>' : '') +
+          '<p class="note">' + (r.restantes != null ? 'Restam ' + r.restantes + ' edições hoje. ' : '') + 'Não gostou? Troque o estilo e edite de novo.</p>');
+        var img = res.querySelector('#f-img');
+        res.querySelectorAll('[data-v]').forEach(function (b) {
+          b.onclick = function () {
+            img.src = b.getAttribute('data-v') === 'antes' ? escolhida : r.imagem; toque();
+            res.querySelectorAll('[data-v]').forEach(function (x) { x.setAttribute('aria-selected', x === b ? 'true' : 'false'); });
+          };
+        });
+        var comp = res.querySelector('#f-comp');
+        if (comp) comp.onclick = function () { navigator.share({ files: [dataURLparaArquivo(r.imagem, nome)] }).catch(function () {}); };
+        res.scrollIntoView({ behavior: MOVIMENTO ? 'smooth' : 'auto', block: 'start' });
+      }, function () {
+        res.innerHTML = cartao('', '<p class="note">Sem internet agora. Tente de novo quando conectar.</p>');
+      }).then(function () { ir.disabled = false; ir.classList.remove('carregando'); ir.lastChild.textContent = 'Editar foto'; });
+    };
   }
 
   function desenhar(r, doCache) {
@@ -298,6 +525,7 @@
       (r.novos_seguidores ? '<span class="pill up">+' + n(r.novos_seguidores.length) + '</span><span class="pill down">−' + n(r.deixaram_de_seguir.length) + '</span>' : '') + '</div>' +
       (hist ? grafico(hist) : (r.export_data ? '' : '<p class="note">Sem exportação ainda.</p>')), 'heroi',
       r.export_data ? 'exportação de ' + esc(dataBR(r.export_data)) : '');
+    t1 += cartaoMetas(r);
     if (r.leitura && r.leitura.texto) {
       var ls = r.leitura.texto.split('\n').filter(Boolean);
       var par = ls.filter(function (l) { return !/^[•\-]/.test(l.trim()); });
@@ -339,6 +567,7 @@
           '<span class="u">' + x.curtidas + ' curtidas<small>' + p(x.pct_seguidores) + ' dos seguidores, ' + x.de_fora + ' de fora</small></span>' + ico('chevron', 'chev') + '</a>';
       }).join('') + '</div>', 'lista-card');
     }
+    t3 += cartaoHorario(r) + cartaoFormatos(r);
     t3 += cartao('', '<div class="metricas"><div><b>' + p(r.media_pct) + '</b><span>dos seguidores curtem, em média</span></div>' +
       '<div><b>' + n(r.curtem_sem_seguir.length) + '</b><span>curtem sem seguir você</span></div></div>');
 
@@ -347,6 +576,7 @@
       '<label class="busca">' + ico('lupa') + '<input type="search" id="busca" placeholder="Buscar pelo @" autocomplete="off" autocapitalize="none" spellcheck="false" enterkeyhint="search"></label>' +
       '<div id="achados"></div>';
     if (r.top_fas && r.top_fas.length) t4 += cartao('Quem mais curte', linhas(r.top_fas, { max: 8, fmt: function (k) { return k + ' de ' + r.n_posts; } }), 'lista-card');
+    t4 += cartaoComentarios(r) + cartaoStories(r);
     var sumidos = IGS_fasSumidos(r.n_posts, r.curtiu || {}, 3);
     if (sumidos.length) t4 += cartao('Fãs sumidos', linhas(sumidos, { max: 8, fmt: function (k) { return 'curtiu ' + k; } }) +
       '<p class="note">Curtiam antes e não curtiram nenhum dos seus 3 últimos posts.</p>', 'lista-card');
@@ -359,11 +589,13 @@
       '"Nunca curtiram" considera só os posts anotados. Seguidores vêm da exportação oficial do Instagram. ' +
       'Nada aqui acessa a sua conta.<br>IG Studio ' + VERSAO + '</footer>';
 
-    var telas = { resumo: t1, seguidores: t2, posts: t3, pessoas: t4 };
+    var telas = { resumo: t1, seguidores: t2, posts: t3, pessoas: t4, fotos: telaFotos() };
+    var velhaFotos = raiz.querySelector('.tela[data-aba="fotos"]'); // não perde a foto em edição quando o painel atualiza
     raiz.innerHTML = ABAS.map(function (a) { return '<div class="tela" data-aba="' + a[0] + '"' + (a[0] === aba ? '' : ' hidden') + '>' + telas[a[0]] + '</div>'; }).join('');
+    if (velhaFotos) { var nova = raiz.querySelector('.tela[data-aba="fotos"]'); velhaFotos.hidden = nova.hidden; nova.parentNode.replaceChild(velhaFotos, nova); }
     desenharAbas(r);
     if (hist) ligarPeriodo(r);
-    ligarGrafico(); ligarBarras(); ligarMais(); ligarPessoas(); ligarFoto(o); ligarBusca(r);
+    ligarGrafico(); ligarBarras(); ligarMais(); ligarPessoas(); ligarFoto(o); ligarBusca(r); ligarMetas(r); if (!velhaFotos) ligarFotos();
   }
 
   // ---------------- abas (embaixo, como nos apps do celular) ----------------
@@ -475,6 +707,8 @@
     if (mud.entrou && (!mud.saiu || mud.entrou > mud.saiu)) fatos.push(['Começou a seguir', 'em ' + dataBR(mud.entrou)]);
     if (mud.saiu && (!mud.entrou || mud.saiu >= mud.entrou)) fatos.push(['Deixou de seguir', 'em ' + dataBR(mud.saiu)]);
     if (r.n_posts) fatos.push(['Curtidas', curtiu.length + ' de ' + r.n_posts + ' posts anotados']);
+    if (r.n_posts_comentarios) fatos.push(['Comentou', (r.comentou && r.comentou[u] || 0) + ' de ' + r.n_posts_comentarios + ' posts']);
+    if (r.stories && r.stories.length) fatos.push(['Stories', 'viu ' + ((r.viu && r.viu[u] || []).length) + ' de ' + r.stories.length]);
     if (IGS_fasSumidos(r.n_posts, (function () { var o = {}; o[u] = curtiu; return o; })(), 3).length) fatos.push(['Fã sumido', 'Parou de curtir os 3 últimos posts']);
     var bolinhas = r.n_posts ? '<div class="pontos" role="img" aria-label="Curtiu ' + curtiu.length + ' de ' + r.n_posts + ' posts">' + r.posts.map(function (x, i) {
       return '<i class="' + (curtiu.indexOf(i) >= 0 ? 'sim' : '') + '" title="' + esc(dataBR(x.data)) + '"></i>';
@@ -579,7 +813,7 @@
   // Barra de cima aparece ao rolar, com o nome da aba.
   function barraTopo() {
     var b = document.getElementById('barra');
-    var nomes = { resumo: R && R.owner ? '@' + R.owner : 'Resumo', seguidores: 'Seguidores', posts: 'Posts', pessoas: 'Pessoas' };
+    var nomes = { resumo: R && R.owner ? '@' + R.owner : 'Resumo', seguidores: 'Seguidores', posts: 'Posts', pessoas: 'Pessoas', fotos: 'Fotos' };
     if (b) b.textContent = nomes[aba] || '';
     document.body.classList.toggle('rolou', window.scrollY > 72);
   }
