@@ -1,6 +1,6 @@
 /* IG Studio (app): mostra o painel. Os dados moram no Drive (texto); aqui fica só uma cópia para abrir rápido e sem internet. */
 (function () {
-  var VERSAO = '0.4.0';
+  var VERSAO = '0.5.0';
   var raiz = document.getElementById('raiz');
   var LS = window.localStorage;
   var MOVIMENTO = !window.matchMedia || !window.matchMedia('(prefers-reduced-motion: reduce)').matches;
@@ -61,6 +61,7 @@
   // ---------------- nuvem ----------------
   function chamar(corpo) {
     var c = cfg();
+    if (/^\.\/teste\//.test(c.u) && corpo.acao === 'fotos_ler') return fetch('./teste/fotos.json', { cache: 'no-store' }).then(function (r) { return r.ok ? r.json() : { ok: true, fotos: {} }; });
     if (/^\.\/teste\//.test(c.u)) return fetch(c.u, { cache: 'no-store' }).then(function (r) { return r.json(); }).then(function (pn) { return { ok: true, painel: pn, msg: 'Recebido ✓ (teste)' }; });
     corpo.token = c.k;
     return fetch(c.u, { method: 'POST', headers: { 'Content-Type': 'text/plain;charset=utf-8' }, body: JSON.stringify(corpo) })
@@ -81,6 +82,7 @@
         LS.setItem('igs_painel', JSON.stringify(r.painel));
         if (novo || document.querySelector('.offline')) desenhar(r.painel, false);
         if (novo && tinha) aviso('Painel atualizado ✓', 3000);
+        sincronizarFotos();
       } else if (!cache) esperando(c.o, false);
     }, function () {
       if (cache) aviso('Sem internet: mostrando a última versão salva.', 4000);
@@ -111,7 +113,34 @@
   var aba = LS.getItem('igs_aba') || 'resumo', R = null;
   function toque() { try { if (navigator.vibrate) navigator.vibrate(8); } catch (e) {} }
 
-  function fotoSalva() { var f = LS.getItem('igs_foto'); return f && /^data:image\/jpeg;base64,[A-Za-z0-9+\/=]+$/.test(f) ? f : null; }
+  // ---------------- fotos de perfil (vêm da extensão; ficam guardadas no celular) ----------------
+  var FOTOS = {}, fotosDesde = null, RE_FOTO = /^data:image\/jpeg;base64,[A-Za-z0-9+\/=]+$/;
+  function foto(u) { var f = FOTOS[u]; return f && RE_FOTO.test(f) ? f : null; }
+  function carregarFotosSalvas() {
+    if (!('caches' in window)) return Promise.resolve();
+    return caches.open('igs-fotos').then(function (c) { return c.match('fotos'); })
+      .then(function (r) { return r ? r.json() : null; })
+      .then(function (d) { if (d) { FOTOS = d.fotos || {}; fotosDesde = d.agora || null; aplicarFotos(); } }).catch(function () {});
+  }
+  function sincronizarFotos() {
+    chamar({ acao: 'fotos_ler', desde: fotosDesde }).then(function (r) {
+      if (!r || !r.ok || !r.fotos) return;
+      var ks = Object.keys(r.fotos);
+      ks.forEach(function (u) { FOTOS[u] = r.fotos[u]; });
+      fotosDesde = r.agora || fotosDesde;
+      if ('caches' in window) caches.open('igs-fotos').then(function (c) { return c.put('fotos', new Response(JSON.stringify({ fotos: FOTOS, agora: fotosDesde }))); });
+      if (ks.length) aplicarFotos();
+    }).catch(function () {});
+  }
+  function aplicarFotos() {
+    raiz.querySelectorAll('span.av[data-av]').forEach(function (el) {
+      var f = foto(el.getAttribute('data-av'));
+      if (f) el.outerHTML = '<img class="' + el.className + '" data-av="' + esc(el.getAttribute('data-av')) + '" src="' + f + '" alt="">';
+    });
+    var a = raiz.querySelector('.anel .avatar');
+    if (a && foto('__dona') && a.getAttribute('src') !== foto('__dona')) a.outerHTML = avatarGrande(R && R.owner);
+  }
+  function fotoSalva() { var f = foto('__dona') || LS.getItem('igs_foto'); return f && RE_FOTO.test(f) ? f : null; }
   function avatarGrande(o) {
     var f = fotoSalva();
     return f ? '<img class="avatar" src="' + f + '" alt="Sua foto">'
@@ -150,7 +179,9 @@
     return titulo ? '<section class="bloco"><h2><span>' + titulo + '</span>' + (acao ? '<small>' + acao + '</small>' : '') + '</h2>' + card + '</section>' : card;
   }
   function avatarMini(u, cls) {
-    return '<span class="av ' + (cls || '') + '" style="--h:' + matiz(u) + '">' + esc(u.replace(/[^a-z0-9]/gi, '').charAt(0).toUpperCase() || '·') + '</span>';
+    var f = foto(u);
+    if (f) return '<img class="av ' + (cls || '') + '" data-av="' + esc(u) + '" src="' + f + '" alt="">';
+    return '<span class="av ' + (cls || '') + '" data-av="' + esc(u) + '" style="--h:' + matiz(u) + '">' + esc(u.replace(/[^a-z0-9]/gi, '').charAt(0).toUpperCase() || '·') + '</span>';
   }
   // Cada pessoa é um botão que abre a ficha dela.
   function linhas(lista, opts) {
@@ -502,7 +533,7 @@
   })();
 
   lerPareamento();
-  carregar();
+  carregarFotosSalvas().then(carregar);
   // Painel "ao vivo": busca de novo a cada 5 min com o app aberto, e sempre que ela volta para o app.
   setInterval(function () { if (!document.hidden && cfg()) carregar(); }, 5 * 60e3);
   window.addEventListener('hashchange', function () { if (/parear=/.test(location.hash)) { lerPareamento(); ultimoGerado = null; carregar(); } });

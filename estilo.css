@@ -143,6 +143,7 @@ b,.total,.badge,.g-n,.resumo b,.metricas b,.barras,.eixo,.pdata{font-variant-num
 .linha:active{background:var(--fill)}
 .linha + .linha:before{content:"";position:absolute;top:0;left:62px;right:0;border-top:.5px solid var(--line)}
 .linha.extra{display:none}.lista.todos .linha.extra{display:flex}
+img.av{object-fit:cover;background:var(--fill)}
 .av{width:34px;height:34px;border-radius:50%;flex:none;display:grid;place-items:center;font:600 14px var(--fonte);color:#fff;
   background:hsl(var(--h) 52% 50%)}
 .u{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:16px}

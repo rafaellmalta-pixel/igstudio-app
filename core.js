@@ -158,6 +158,33 @@ function IGS_diasAntes(data, dias) {
   return d.toISOString().slice(0, 10);
 }
 
+/* ---------- fotos de perfil (miniaturas JPEG que a extensão gera do que já apareceu na tela dela) ---------- */
+// fotos = { usuario: { f: "data:image/jpeg;base64,...", em: "ISO" } }; "__dona" é a foto dela (maior).
+function IGS_fotoValida(u, f) {
+  if (typeof f !== 'string' || !/^data:image\/jpeg;base64,[A-Za-z0-9+\/=]+$/.test(f)) return false;
+  return f.length >= 200 && f.length <= (u === '__dona' ? 80000 : 12000);
+}
+function IGS_mergeFotos(fotos, novas, agora, max) {
+  var n = 0;
+  Object.keys(novas || {}).slice(0, 400).forEach(function (u0) {
+    var u = String(u0).toLowerCase(), f = novas[u0];
+    if (!/^([a-z0-9._]{1,30}|__dona)$/.test(u) || !IGS_fotoValida(u, f)) return;
+    if (fotos[u] && fotos[u].f === f) return;
+    fotos[u] = { f: f, em: agora }; n++;
+  });
+  var ks = Object.keys(fotos);
+  if (ks.length > (max || 8000)) {
+    ks.filter(function (k) { return k !== '__dona'; }).sort(function (a, b) { return fotos[a].em < fotos[b].em ? -1 : 1; })
+      .slice(0, ks.length - (max || 8000)).forEach(function (k) { delete fotos[k]; });
+  }
+  return n;
+}
+function IGS_fotosDesde(fotos, desde) {
+  var out = {};
+  Object.keys(fotos).forEach(function (u) { if (!desde || fotos[u].em > desde) out[u] = fotos[u].f; });
+  return out;
+}
+
 /* ---------- cálculo (= privado.compute) ---------- */
 function IGS_round1(x) {
   // round() do Python: meio exato vai para o par.
@@ -261,5 +288,6 @@ if (typeof module !== 'undefined') {
     IGS_mergePosts: IGS_mergePosts, IGS_selectCaptures: IGS_selectCaptures, IGS_parseExport: IGS_parseExport,
     IGS_compute: IGS_compute, IGS_painel: IGS_painel, IGS_postsParaAnotar: IGS_postsParaAnotar,
     IGS_resumoParaIA: IGS_resumoParaIA, IGS_round1: IGS_round1,
-    IGS_registrarExport: IGS_registrarExport, IGS_movimentos: IGS_movimentos, IGS_diasAntes: IGS_diasAntes };
+    IGS_registrarExport: IGS_registrarExport, IGS_movimentos: IGS_movimentos, IGS_diasAntes: IGS_diasAntes,
+    IGS_fotoValida: IGS_fotoValida, IGS_mergeFotos: IGS_mergeFotos, IGS_fotosDesde: IGS_fotosDesde };
 }
