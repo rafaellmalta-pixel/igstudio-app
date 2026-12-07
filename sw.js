@@ -1,6 +1,6 @@
 /* IG Studio: guarda o app para abrir sem internet e recebe arquivos do "Compartilhar" (reserva do Chrome). */
-var CACHE = 'igs-app-0.2.1';
-var ARQUIVOS = ['./', 'index.html', 'app.js', 'core.js', 'estilo.css', 'manifest.webmanifest', 'icone-192.png', 'icone-512.png'];
+var CACHE = 'igs-app-0.3.0';
+var ARQUIVOS = ['./', 'index.html', 'app.js', 'core.js', 'estilo.css', 'manifest.webmanifest', 'icone-192.png', 'icone-512.png', 'logo-256.png'];
 
 self.addEventListener('install', function (e) { e.waitUntil(caches.open(CACHE).then(function (c) { return c.addAll(ARQUIVOS); })); });
 self.addEventListener('activate', function (e) {
