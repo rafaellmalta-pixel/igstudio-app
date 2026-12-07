@@ -1,6 +1,6 @@
 /* IG Studio (app): mostra o painel. Os dados moram no Drive (texto); aqui fica só uma cópia para abrir rápido e sem internet. */
 (function () {
-  var VERSAO = '0.3.0';
+  var VERSAO = '0.3.1';
   var raiz = document.getElementById('raiz');
   var LS = window.localStorage;
   var MOVIMENTO = !window.matchMedia || !window.matchMedia('(prefers-reduced-motion: reduce)').matches;
@@ -268,7 +268,7 @@
 
     if (r.historico_seguidores) {
       h += cartao('Quem entrou e quem saiu', '<div class="seg" role="tablist">' +
-        [['7', '7 dias'], ['30', '30 dias'], ['90', '3 meses'], ['tudo', 'Tudo'], ['datas', 'Datas']].map(function (o) {
+        [['1', '1 dia'], ['7', '7 dias'], ['30', '30 dias'], ['90', '90 dias'], ['tudo', 'Tudo'], ['datas', 'Datas']].map(function (o) {
           return '<button type="button" role="tab" data-p="' + o[0] + '">' + o[1] + '</button>';
         }).join('') + '<i class="thumb"></i></div>' +
         '<div class="datas" hidden><label>De<input type="date" id="p-de"></label><label>Até<input type="date" id="p-ate"></label></div>' +
@@ -358,14 +358,14 @@
       mover();
       box.hidden = sel !== 'datas';
       var m = sel === 'tudo' ? IGS_movimentos(hist, null, ultima)
-        : sel === 'datas' ? IGS_movimentos(hist, de.value || null, ate.value || ultima)
+        : sel === 'datas' ? IGS_movimentos(hist, de.value ? IGS_diasAntes(de.value, 1) : null, ate.value || ultima)
         : IGS_movimentos(hist, IGS_diasAntes(ultima, +sel), ultima);
       raiz.querySelector('#movimentos').innerHTML = !m.exportacoes
         ? '<p class="note">Nenhuma exportação nova nesse período.</p>'
         : '<div class="resumo"><div><b class="up">+' + n(m.entrou.length) + '</b><span>começaram a seguir</span></div>' +
           '<div><b class="down">−' + n(m.saiu.length) + '</b><span>deixaram de seguir</span></div></div>' +
           grupo('Deixaram de seguir', m.saiu, 'down') + grupo('Começaram a seguir', m.entrou, 'up') +
-          '<p class="note">De ' + dataBR(m.de) + ' a ' + dataBR(m.ate) + ' · ' + m.exportacoes + ' exportaç' + (m.exportacoes > 1 ? 'ões' : 'ão') + '.</p>';
+          '<p class="note">' + (sel === 'datas' && de.value === ate.value ? 'Só o dia ' + dataBR(ate.value) : 'De ' + dataBR(sel === 'datas' && de.value ? de.value : m.de) + ' a ' + dataBR(m.ate)) + ' · ' + m.exportacoes + ' exportaç' + (m.exportacoes > 1 ? 'ões' : 'ão') + '.</p>';
       ligarMais();
     }
     seg.querySelectorAll('button').forEach(function (b) {
