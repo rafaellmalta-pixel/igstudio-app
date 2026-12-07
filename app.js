@@ -1,6 +1,6 @@
 /* IG Studio (app): mostra o painel. Os dados moram no Drive (texto); aqui fica só uma cópia para abrir rápido e sem internet. */
 (function () {
-  var VERSAO = '0.6.0';
+  var VERSAO = '0.6.1';
   var raiz = document.getElementById('raiz');
   var LS = window.localStorage;
   var MOVIMENTO = !window.matchMedia || !window.matchMedia('(prefers-reduced-motion: reduce)').matches;
@@ -28,6 +28,7 @@
     mais: '<path d="M12 5v14M5 12h14"/>',
     casa: '<path d="M4 10.5L12 4l8 6.5V19a1.5 1.5 0 0 1-1.5 1.5H15v-6h-6v6H5.5A1.5 1.5 0 0 1 4 19z"/>',
     lupa: '<circle cx="10.5" cy="10.5" r="6.5"/><path d="M15.5 15.5L20 20"/>',
+    calendario: '<rect x="3.5" y="5" width="17" height="15.5" rx="3"/><path d="M3.5 10h17M8 3v4M16 3v4"/>',
     grade: '<rect x="4" y="4" width="6.5" height="6.5" rx="1.5"/><rect x="13.5" y="4" width="6.5" height="6.5" rx="1.5"/><rect x="4" y="13.5" width="6.5" height="6.5" rx="1.5"/><rect x="13.5" y="13.5" width="6.5" height="6.5" rx="1.5"/>'
   };
   function ico(nome, cls) { return '<svg class="ico ' + (cls || '') + '" viewBox="0 0 24 24" aria-hidden="true">' + ICON[nome] + '</svg>'; }
@@ -313,7 +314,8 @@
         [['1', '1 dia'], ['7', '7 dias'], ['30', '30 dias'], ['90', '90 dias'], ['tudo', 'Tudo'], ['datas', 'Datas']].map(function (x) {
           return '<button type="button" role="tab" data-p="' + x[0] + '">' + x[1] + '</button>';
         }).join('') + '<i class="thumb"></i></div>' +
-        '<div class="datas" hidden><label>De<input type="date" id="p-de"></label><label>Até<input type="date" id="p-ate"></label></div>' +
+        '<div class="datas" hidden><button type="button" class="campo-data" id="p-de"><small>De</small><b></b>' + ico('calendario') + '</button>' +
+        '<button type="button" class="campo-data" id="p-ate"><small>Até</small><b></b>' + ico('calendario') + '</button></div>' +
         '<div id="movimentos"></div>');
     }
     t2 += cartao('Listas',
@@ -411,6 +413,47 @@
     };
   }
 
+  // ---------------- calendário (folha de baixo, no visual do app) ----------------
+  var MESES = ['janeiro', 'fevereiro', 'março', 'abril', 'maio', 'junho', 'julho', 'agosto', 'setembro', 'outubro', 'novembro', 'dezembro'];
+  function dataLonga(d) { var p = d.split('-'); return +p[2] + ' ' + MESES[+p[1] - 1].slice(0, 3) + ' ' + p[0]; }
+  function iso(a, m, d) { return a + '-' + (m < 9 ? '0' : '') + (m + 1) + '-' + (d < 10 ? '0' : '') + d; }
+  function calendario(titulo, atual, min, max, marcas, escolher) {
+    var dlg = document.getElementById('cal');
+    var p = atual.split('-'), ano = +p[0], mes = +p[1] - 1;
+    function desenhar() {
+      var primeiroDia = new Date(Date.UTC(ano, mes, 1)).getUTCDay(), dias = new Date(Date.UTC(ano, mes + 1, 0)).getUTCDate();
+      var antes = iso(ano, mes, 1) <= min, depois = iso(ano, mes, dias) >= max;
+      var h = '<h2 class="cal-t">' + titulo + '</h2><div class="cal-mes"><b>' + MESES[mes].charAt(0).toUpperCase() + MESES[mes].slice(1) + ' de ' + ano + '</b>' +
+        '<button type="button" data-mv="-1" aria-label="Mês anterior"' + (antes ? ' disabled' : '') + '>' + ico('chevron', 'esq') + '</button>' +
+        '<button type="button" data-mv="1" aria-label="Próximo mês"' + (depois ? ' disabled' : '') + '>' + ico('chevron') + '</button></div>' +
+        '<div class="cal-grade" role="grid">' + ['D', 'S', 'T', 'Q', 'Q', 'S', 'S'].map(function (x) { return '<span class="cal-sem">' + x + '</span>'; }).join('');
+      for (var i = 0; i < primeiroDia; i++) h += '<span></span>';
+      for (var d = 1; d <= dias; d++) {
+        var v = iso(ano, mes, d), fora = v < min || v > max;
+        h += '<button type="button" class="cal-dia' + (v === atual ? ' sel' : '') + (marcas[v] ? ' tem' : '') + '" data-d="' + v + '"' +
+          (fora ? ' disabled' : '') + ' aria-label="' + d + ' de ' + MESES[mes] + '">' + d + '</button>';
+      }
+      h += '</div><p class="note cal-nota"><i class="cal-ponto"></i>dia com exportação</p>' +
+        '<button type="button" class="botao sec" data-fechar>Cancelar</button>';
+      dlg.innerHTML = h;
+      dlg.querySelectorAll('[data-mv]').forEach(function (b) {
+        b.onclick = function () { mes += +b.getAttribute('data-mv'); if (mes < 0) { mes = 11; ano--; } if (mes > 11) { mes = 0; ano++; } toque(); desenhar(); };
+      });
+      dlg.querySelectorAll('.cal-dia:not([disabled])').forEach(function (b) {
+        b.onclick = function () { toque(); escolher(b.getAttribute('data-d')); fechar(dlg); };
+      });
+      dlg.querySelector('[data-fechar]').onclick = function () { fechar(dlg); };
+    }
+    desenhar();
+    dlg.onclick = function (e) { if (e.target === dlg) fechar(dlg); };
+    if (dlg.showModal) dlg.showModal(); else dlg.setAttribute('open', '');
+  }
+  function fechar(dlg) {
+    if (!MOVIMENTO) { dlg.close(); return; }
+    dlg.classList.add('saindo');
+    setTimeout(function () { dlg.classList.remove('saindo'); if (dlg.open) dlg.close(); }, 180);
+  }
+
   // ---------------- ficha da pessoa ----------------
   function ultimaMudanca(u) {
     var h = (R.historico_seguidores || []), entrou = null, saiu = null;
@@ -490,10 +533,18 @@
     var hist = r.historico_seguidores, ultima = r.export_data;
     var primeira = hist.length ? hist[0].data : ultima;
     var sel = LS.getItem('igs_periodo') || '7';
-    var de = raiz.querySelector('#p-de'), ate = raiz.querySelector('#p-ate'), box = raiz.querySelector('.datas');
+    var bDe = raiz.querySelector('#p-de'), bAte = raiz.querySelector('#p-ate'), box = raiz.querySelector('.datas');
     var seg = raiz.querySelector('.seg'), thumb = seg.querySelector('.thumb');
-    de.min = ate.min = primeira; de.max = ate.max = ultima;
-    de.value = IGS_diasAntes(ultima, 30) < primeira ? primeira : IGS_diasAntes(ultima, 30); ate.value = ultima;
+    var de = { value: IGS_diasAntes(ultima, 30) < primeira ? primeira : IGS_diasAntes(ultima, 30) }, ate = { value: ultima };
+    var comExport = {}; hist.forEach(function (h) { comExport[h.data] = 1; });
+    function escreverDatas() { bDe.querySelector('b').textContent = dataLonga(de.value); bAte.querySelector('b').textContent = dataLonga(ate.value); }
+    bDe.onclick = function () {
+      calendario('Começo do período', de.value, primeira, ate.value, comExport, function (d) { de.value = d; escreverDatas(); mostrar(); });
+    };
+    bAte.onclick = function () {
+      calendario('Fim do período', ate.value, de.value, ultima, comExport, function (d) { ate.value = d; escreverDatas(); mostrar(); });
+    };
+    escreverDatas();
     function mover() {
       var b = seg.querySelector('[data-p="' + sel + '"]');
       seg.querySelectorAll('button').forEach(function (x) { x.setAttribute('aria-selected', x === b ? 'true' : 'false'); });
@@ -521,7 +572,6 @@
     seg.querySelectorAll('button').forEach(function (b) {
       b.onclick = function () { sel = b.getAttribute('data-p'); LS.setItem('igs_periodo', sel); toque(); mostrar(); };
     });
-    de.onchange = ate.onchange = mostrar;
     window.addEventListener('resize', mover);
     mostrar();
   }
