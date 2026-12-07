@@ -1,6 +1,8 @@
 /* IG Studio (app): mostra o painel. Os dados moram no Drive (texto); aqui fica só uma cópia para abrir rápido e sem internet. */
 (function () {
-  var VERSAO = '0.7.0';
+  var VERSAO = '0.8.0';
+  // Contas secundárias só ganham as capturas (curtidas, comentários, stories) quando a extensão 0.8.0 estiver na loja.
+  var EXT_MULTICONTA = 'nao' === 'sim';
   var raiz = document.getElementById('raiz');
   var LS = window.localStorage;
   var MOVIMENTO = !window.matchMedia || !window.matchMedia('(prefers-reduced-motion: reduce)').matches;
@@ -57,13 +59,20 @@
       var d = JSON.parse(decodeURIComponent(m[1]));
       if (urlNuvemOk(d.u) && /^[A-Za-z0-9]{1,128}$/.test(d.k)) {
         LS.setItem('igs_cfg', JSON.stringify({ u: d.u, k: d.k, o: d.o || '' }));
-        LS.removeItem('igs_painel');
+        LS.removeItem('igs_painel'); LS.removeItem('igs_conta');
         aviso('Pareado ✓ Agora é só instalar o app (menu ⋮ → Instalar).', 6000);
       } else { aviso('Esse link de pareamento não é válido. Peça um link novo.', 8000); }
     } catch (e) { aviso('Esse link de pareamento está incompleto. Copie o link inteiro de novo.', 8000); }
     history.replaceState(null, '', location.pathname + location.search);
   }
   function cfg() { try { return JSON.parse(LS.getItem('igs_cfg') || 'null'); } catch (e) { return null; } }
+  // ---------------- contas (a principal é a do pareamento; as outras vêm da nuvem) ----------------
+  function principal() { var c = cfg(); return (c && c.o ? c.o : '').toLowerCase(); }
+  function contas() { try { var l = JSON.parse(LS.getItem('igs_contas') || '[]'); return l.length ? l : [principal()]; } catch (e) { return [principal()]; } }
+  function conta() { var c = LS.getItem('igs_conta'); return c && contas().indexOf(c) >= 0 ? c : principal(); }
+  function ehPrincipal() { return conta() === principal(); }
+  function lsk(nome) { return ehPrincipal() ? nome : nome + '_' + conta(); } // guarda separado por conta
+  function travada() { return !ehPrincipal() && !EXT_MULTICONTA; }
 
   // ---------------- nuvem ----------------
   function chamar(corpo) {
@@ -72,8 +81,16 @@
     if (/^\.\/teste\//.test(c.u) && corpo.acao === 'editar_foto') return new Promise(function (ok) { // teste: devolve a mesma foto
       setTimeout(function () { ok({ ok: true, imagem: corpo.imagem, estilo: corpo.estilo, rotulo_ia: corpo.estilo !== 'realista', restantes: 14 }); }, 1500);
     });
-    if (/^\.\/teste\//.test(c.u)) return fetch(c.u, { cache: 'no-store' }).then(function (r) { return r.json(); }).then(function (pn) { return { ok: true, painel: pn, msg: 'Recebido ✓ (teste)' }; });
+    if (/^\.\/teste\//.test(c.u) && corpo.acao === 'legenda') return new Promise(function (ok) {
+      setTimeout(function () { ok({ ok: true, restantes: 19, alt: 'Mulher sorrindo na luz do fim de tarde.', opcoes: [
+        { titulo: 'Curta', texto: 'Domingo pedindo calma.\n\nManda pra quem precisa desse respiro.\n\n#fimdetarde #domingo' },
+        { titulo: 'Média', texto: 'Tem dia que a luz faz tudo sozinha.\n\nSalva pra lembrar de parar um pouco.\n\n#goldenhour #retrato' },
+        { titulo: 'História', texto: 'Era pra ser só uma volta rápida.\nVirou a foto favorita do mês.\n\nQual foi a sua da semana?\n\n#diario' }] }); }, 1200);
+    });
+    if (/^\.\/teste\//.test(c.u)) return fetch(ehPrincipal() ? c.u : c.u.replace(/\.json$/, '-' + conta() + '.json'), { cache: 'no-store' })
+      .then(function (r) { return r.json(); }).then(function (pn) { return { ok: true, painel: pn, contas: [principal(), 'ad_pulchrum'], msg: 'Recebido ✓ (teste)' }; });
     corpo.token = c.k;
+    if (!ehPrincipal()) corpo.conta = conta();
     return fetch(c.u, { method: 'POST', headers: { 'Content-Type': 'text/plain;charset=utf-8' }, body: JSON.stringify(corpo) })
       .then(function (r) { return r.json(); });
   }
@@ -81,19 +98,23 @@
   function carregar() {
     var c = cfg();
     if (!c) { telaInicial(); return; }
-    var cache = LS.getItem('igs_painel');
+    var cache = LS.getItem(lsk('igs_painel'));
     if (cache && !ultimoGerado) desenhar(JSON.parse(cache), true);
-    else if (!cache && !ultimoGerado) esperando(c.o, true);
+    else if (!cache && !ultimoGerado) esperando(conta(), true);
+    var pedida = conta();
     chamar({ acao: 'painel' }).then(function (r) {
+      if (pedida !== conta()) return; // ela trocou de conta enquanto buscava
+      if (!r.ok && r.erro === 'conta') { LS.removeItem('igs_conta'); ultimoGerado = null; carregar(); return; }
       if (!r.ok) { aviso('Não consegui buscar o painel (' + esc(r.erro) + ').', 5000); return; }
+      if (r.contas && r.contas.length) LS.setItem('igs_contas', JSON.stringify(r.contas));
       if (r.painel) {
         var novo = r.painel.gerado_em !== ultimoGerado;
         var tinha = !!ultimoGerado;
-        LS.setItem('igs_painel', JSON.stringify(r.painel));
+        LS.setItem(lsk('igs_painel'), JSON.stringify(r.painel));
         if (novo || document.querySelector('.offline')) desenhar(r.painel, false);
         if (novo && tinha) aviso('Painel atualizado ✓', 3000);
         sincronizarFotos();
-      } else if (!cache) esperando(c.o, false);
+      } else if (!cache) esperando(conta(), false);
     }, function () {
       if (cache) aviso('Sem internet: mostrando a última versão salva.', 4000);
       else raiz.innerHTML = '<div class="vazio"><p class="note">Sem internet e sem cópia salva ainda.</p></div>';
@@ -148,9 +169,10 @@
       if (f) el.outerHTML = '<img class="' + el.className + '" data-av="' + esc(el.getAttribute('data-av')) + '" src="' + f + '" alt="">';
     });
     var a = raiz.querySelector('.anel .avatar');
-    if (a && foto('__dona') && a.getAttribute('src') !== foto('__dona')) a.outerHTML = avatarGrande(R && R.owner);
+    if (a && foto(chaveDona()) && a.getAttribute('src') !== foto(chaveDona())) a.outerHTML = avatarGrande(R && R.owner);
   }
-  function fotoSalva() { var f = foto('__dona') || LS.getItem('igs_foto'); return f && RE_FOTO.test(f) ? f : null; }
+  function chaveDona() { return ehPrincipal() ? '__dona' : '__dona_' + conta(); }
+  function fotoSalva() { var f = foto(chaveDona()) || LS.getItem(lsk('igs_foto')) || (ehPrincipal() ? null : foto(conta())); return f && RE_FOTO.test(f) ? f : null; }
   function avatarGrande(o) {
     var f = fotoSalva();
     return f ? '<img class="avatar" src="' + f + '" alt="Sua foto">'
@@ -161,7 +183,8 @@
     var nome = o ? '@' + esc(o) : 'IG Studio';
     return '<header class="capa"><div class="mesh" aria-hidden="true"><i></i><i></i><i></i></div>' +
       '<div class="quem"><label class="anel" aria-label="Trocar sua foto"><input type="file" accept="image/*" id="foto-in" hidden>' + avatarGrande(o) + '</label>' +
-      '<div><b>' + nome + '</b><span>' + status + '</span></div></div>' +
+      '<div>' + (contas().length > 1 ? '<button type="button" class="trocar" id="trocar" aria-label="Trocar de conta"><b>' + nome + '</b>' + ico('chevron', 'baixo') + '</button>'
+        : '<b>' + nome + '</b>') + '<span>' + status + '</span></div></div>' +
       (frase ? '<p class="frase">' + frase + '</p>' : '') + '</header>';
   }
   function titulo(t, sub) { return '<header class="titulo"><h1>' + t + '</h1>' + (sub ? '<p>' + sub + '</p>' : '') + '</header>'; }
@@ -177,7 +200,7 @@
         cv.width = cv.height = 320;
         cv.getContext('2d').drawImage(img, (img.width - lado) / 2, (img.height - lado) / 2, lado, lado, 0, 0, 320, 320);
         URL.revokeObjectURL(url);
-        try { LS.setItem('igs_foto', cv.toDataURL('image/jpeg', 0.86)); } catch (e) { aviso('Não deu para salvar essa foto.', 4000); return; }
+        try { LS.setItem(lsk('igs_foto'), cv.toDataURL('image/jpeg', 0.86)); } catch (e) { aviso('Não deu para salvar essa foto.', 4000); return; }
         var a = raiz.querySelector('.anel .avatar'); if (a) a.outerHTML = avatarGrande(o);
         aviso('Foto salva ✓ Ela fica só neste celular.', 3500);
       };
@@ -201,7 +224,7 @@
     function linha(x, i) {
       var u = Array.isArray(x) ? x[0] : x, k = Array.isArray(x) ? x[1] : null;
       return '<button type="button" class="linha' + (i >= max ? ' extra' : '') + '" data-u="' + esc(u) + '">' + avatarMini(u) +
-        '<span class="u">@' + esc(u) + '</span>' + (k != null ? '<span class="badge">' + esc(opts.fmt ? opts.fmt(k) : k) + '</span>' : '') + ico('chevron', 'chev') + '</button>';
+        '<span class="u">@' + esc(u) + (opts.sub && k != null ? '<small>' + esc(k) + '</small>' : '') + '</span>' + (k != null && !opts.sub ? '<span class="badge">' + esc(opts.fmt ? opts.fmt(k) : k) + '</span>' : '') + ico('chevron', 'chev') + '</button>';
     }
     return '<div class="lista">' + lista.map(linha).join('') + '</div>' +
       (lista.length > max ? '<button type="button" class="mais" data-mais>Ver todos (' + n(lista.length) + ')</button>' : '');
@@ -249,7 +272,8 @@
         : 'Nos últimos 7 dias, ' + (e ? n(e) + (e > 1 ? ' pessoas começaram' : ' pessoa começou') + ' a seguir você' : 'ninguém novo começou a seguir você') +
           (s ? ' e ' + n(s) + ' deixa' + (s > 1 ? 'ram' : 'ou') + '.' : ' e ninguém deixou.'));
     } else if (r.export_data) f.push('Você tem ' + n(r.seguidores) + ' seguidores.');
-    if (r.n_posts >= 2) {
+    if (travada()) { /* curtidas desta conta só com a extensão nova */ }
+    else if (r.n_posts >= 2) {
       var u = r.posts[r.posts.length - 1], m = r.media_curtidas;
       var rk = r.ultimo_rank;
       if (rk && rk.de >= 3 && rk.posicao <= 3) f.push('Seu último post teve ' + n(u.curtidas) + ' curtidas: ' + (rk.posicao === 1 ? 'o melhor' : 'o ' + rk.posicao + 'º melhor') + ' dos últimos 30 dias.');
@@ -280,20 +304,47 @@
         passo('espera', 'relogio', 'Exportação dos seguidores', 'Quando o Instagram terminar e você compartilhar a pasta, o painel aparece sozinho.') +
         passo('depois', 'peca', 'Extensão de curtidas', 'Chega em breve, pela loja do Firefox.'), 'passos-card') +
       '<p class="note centro">Você pode fechar o app. Ele se atualiza sozinho.</p>';
-    ligarFoto(o);
+    ligarFoto(o); ligarTrocar();
   }
 
   function paraAnotar(r) {
-    if (!r.para_anotar || !r.para_anotar.length) return '';
+    if (travada() || !r.para_anotar || !r.para_anotar.length) return '';
     return cartao('Para anotar', '<div class="anotar">' + r.para_anotar.map(function (code) {
-      return '<a class="pilula" href="https://www.instagram.com/p/' + encodeURIComponent(code) + '/?igs=1" target="_blank" rel="noopener">' +
+      return '<a class="pilula" href="https://www.instagram.com/p/' + encodeURIComponent(code) + '/?igs=1' + (ehPrincipal() ? '' : '&c=' + encodeURIComponent(conta())) + '" target="_blank" rel="noopener">' +
         ico('coracao') + 'Post ' + esc(code.slice(0, 6)) + '</a>';
     }).join('') + '</div><p class="note">Abra no Firefox, toque nas curtidas do post, role a lista até o fim e toque em <b>Enviar</b>.</p>', 'destaque',
       r.para_anotar.length + (r.para_anotar.length > 1 ? ' posts' : ' post'));
   }
 
+  function cartaoTrava(oque) {
+    return cartao('', '<div class="trava">' + ico('relogio') + '<div><b>' + oque + ' de @' + esc(conta()) + ' chegam na próxima atualização</b>' +
+      '<p class="note">Os seguidores desta conta já aparecem. Curtidas, comentários e stories dependem da extensão nova, que está na loja da Mozilla. ' +
+      'Até lá, anote no Firefox só os posts de @' + esc(principal()) + '.</p></div></div>');
+  }
+  function escolherConta() {
+    var dlg = document.getElementById('ficha'), atual = conta();
+    dlg.innerHTML = '<h2 class="cal-t">Suas contas</h2><div class="lista">' + contas().map(function (c) {
+      return '<button type="button" class="linha" data-c="' + esc(c) + '">' + avatarMini(c) + '<span class="u">@' + esc(c) +
+        (c === principal() ? '<small>principal</small>' : '') + '</span>' + (c === atual ? ico('check', 'chev marcado') : ico('chevron', 'chev')) + '</button>';
+    }).join('') + '</div><button type="button" class="botao sec" data-fechar>Fechar</button>';
+    dlg.querySelectorAll('[data-c]').forEach(function (b) {
+      b.onclick = function () {
+        var c = b.getAttribute('data-c'); fecharFicha();
+        if (c === atual) return;
+        LS.setItem('igs_conta', c); toque();
+        ultimoGerado = null; R = null; window.scrollTo(0, 0);
+        carregar();
+      };
+    });
+    dlg.querySelector('[data-fechar]').onclick = function () { fecharFicha(); };
+    dlg.onclick = function (e) { if (e.target === dlg) fecharFicha(); };
+    toque();
+    if (dlg.showModal) dlg.showModal(); else dlg.setAttribute('open', '');
+  }
+  function ligarTrocar() { var b = raiz.querySelector('#trocar'); if (b) b.onclick = escolherConta; }
+
   // ---------------- metas (ficam no celular) ----------------
-  function metas() { try { return JSON.parse(LS.getItem('igs_metas') || 'null') || { posts: 3, seg: null }; } catch (e) { return { posts: 3, seg: null }; } }
+  function metas() { try { return JSON.parse(LS.getItem(lsk('igs_metas')) || 'null') || { posts: 3, seg: null }; } catch (e) { return { posts: 3, seg: null }; } }
   function hojeISO() { var d = new Date(); return iso(d.getFullYear(), d.getMonth(), d.getDate()); }
   function segundaDe(d) { // segunda-feira da semana de d (YYYY-MM-DD)
     var x = new Date(d + 'T12:00:00Z'), dw = (x.getUTCDay() + 6) % 7;
@@ -361,7 +412,7 @@
     var on = dlg.querySelector('#ms-on');
     on.onchange = function () { dlg.querySelector('#ms-box').hidden = !on.checked; };
     dlg.querySelector('#metas-ok').onclick = function () {
-      LS.setItem('igs_metas', JSON.stringify({ posts: v.mp, seg: on.checked ? v.ms : null }));
+      LS.setItem(lsk('igs_metas'), JSON.stringify({ posts: v.mp, seg: on.checked ? v.ms : null }));
       var el = raiz.querySelector('.bloco .metas'); if (el) el.closest('.bloco').outerHTML = cartaoMetas(r);
       ligarMetas(r); fecharFicha(); aviso('Metas salvas ✓', 2500);
     };
@@ -418,6 +469,20 @@
       grupo('Pararam de ver', r.pararam_de_ver || [], 'down', { fmt: function (k) { return 'viu ' + k; }, vazio: 'Ninguém parou de ver seus 3 últimos stories.' }), 'lista-card');
   }
 
+  function cartaoAmigos(r) {
+    var l = r.melhores_amigos || [];
+    if (!l.length) return '';
+    function motivo(x) {
+      var m = [];
+      if (x[2]) m.push(x[2] + (x[2] > 1 ? ' curtidas' : ' curtida'));
+      if (x[3]) m.push(x[3] + (x[3] > 1 ? ' comentários' : ' comentário'));
+      if (x[4]) m.push(x[4] + ' stories');
+      return m.join(' · ');
+    }
+    return cartao('Sugestão de Melhores amigos', linhas(l.map(function (x) { return [x[0], motivo(x)]; }), { max: 10, sub: true }) +
+      '<p class="note">Quem segue você e mais interage. Para adicionar: no Instagram, seu perfil → ☰ → <b>Melhores amigos</b>. O app não mexe na sua lista.</p>', 'lista-card');
+  }
+
   // ---------------- edição de foto (Gemini, pela nuvem) ----------------
   var ESTILOS = [['realista', 'Realista', 'Retoque leve, pele com textura, cor natural'], ['retrato_natural', 'Retrato natural', 'Luz suave de janela, sem cara de filtro'],
     ['janela', 'Janela', 'Luz lateral de janela, sombras macias'], ['golden_hour', 'Golden hour', 'Luz quente de fim de tarde'], ['dramatico', 'Dramático', 'Contraste forte, fundo escuro, clima de pintura']];
@@ -432,6 +497,9 @@
         '<h3 class="mini">Pedido extra <small>(opcional)</small></h3><textarea id="f-extra" rows="2" maxlength="300" placeholder="Ex.: tirar o fio do fundo, deixar o céu mais azul"></textarea>' +
         '<button type="button" class="botao" id="f-ir" disabled>' + ico('varinha') + 'Editar foto</button>', 'fotos-card') +
       '<div id="f-res"></div>' +
+      cartao('Legenda', '<p class="note sub">Usa a foto escolhida acima (se tiver) e o que você contar.</p>' +
+        '<textarea id="l-tema" rows="2" maxlength="400" placeholder="Sobre o que é o post? Ex.: passeio no parque, look do dia"></textarea>' +
+        '<button type="button" class="botao" id="l-ir">' + ico('lapis') + 'Sugerir legendas</button><div id="l-res"></div>', 'fotos-card') +
       '<p class="note centro">Rosto e corpo ficam iguais: a IA só mexe em luz, cor e fundo. Nada é postado sozinho.</p>';
   }
   function prepararFoto(arq) { // reduz para no máximo 1600 px e JPEG (cabe no envio)
@@ -455,11 +523,35 @@
     for (var i = 0; i < b.length; i++) u[i] = b.charCodeAt(i);
     return new File([u], nome, { type: mime });
   }
+  function ligarLegenda(foto) {
+    var ir = raiz.querySelector('#l-ir'), out = raiz.querySelector('#l-res'); if (!ir) return;
+    ir.onclick = function () {
+      var tema = raiz.querySelector('#l-tema').value.trim(), img = foto();
+      if (!tema && !img) { aviso('Conte sobre o que é o post ou escolha uma foto.', 3500); return; }
+      ir.disabled = true; ir.classList.add('carregando'); ir.lastChild.textContent = 'Escrevendo…'; toque();
+      chamar({ acao: 'legenda', tema: tema, imagem: img || undefined }).then(function (r) {
+        if (!r || !r.ok) { out.innerHTML = '<p class="note">' + esc(r && r.erro === 'sem_chave' ? 'A legenda ainda não foi ligada. Avise o Rafael.' : (r && r.msg) || 'Tente de novo daqui a pouco.') + '</p>'; return; }
+        out.innerHTML = r.opcoes.map(function (o, i) {
+          return '<div class="legenda"><h3 class="mini">' + esc(o.titulo) + '</h3><p>' + esc(o.texto).replace(/\n/g, '<br>') + '</p>' +
+            '<button type="button" class="link" data-copiar="' + i + '">Copiar</button></div>';
+        }).join('') + (r.alt ? '<div class="legenda"><h3 class="mini">Texto alternativo</h3><p>' + esc(r.alt) + '</p><button type="button" class="link" data-copiar="alt">Copiar</button></div>' : '') +
+          '<p class="note">Sugestões: ajuste do seu jeito antes de postar.' + (r.restantes != null ? ' Restam ' + r.restantes + ' hoje.' : '') + '</p>';
+        out.querySelectorAll('[data-copiar]').forEach(function (b) {
+          b.onclick = function () {
+            var k = b.getAttribute('data-copiar'), t = k === 'alt' ? r.alt : r.opcoes[+k].texto;
+            (navigator.clipboard ? navigator.clipboard.writeText(t) : Promise.reject()).then(function () { aviso('Copiado ✓', 2000); }, function () { aviso('Não deu para copiar.', 2500); });
+          };
+        });
+      }, function () { out.innerHTML = '<p class="note">Sem internet agora.</p>'; })
+        .then(function () { ir.disabled = false; ir.classList.remove('carregando'); ir.lastChild.textContent = 'Sugerir legendas'; });
+    };
+  }
   function ligarFotos() {
     var inp = raiz.querySelector('#f-in'); if (!inp) return;
     var antes = raiz.querySelector('#f-antes'), vazio = raiz.querySelector('.f-vazio'), ir = raiz.querySelector('#f-ir');
     var desc = raiz.querySelector('#f-desc'), res = raiz.querySelector('#f-res'), escolhida = null;
     var est = LS.getItem('igs_estilo') || 'realista';
+    ligarLegenda(function () { return escolhida; });
     function descrever() { ESTILOS.forEach(function (e) { if (e[0] === est) desc.textContent = e[2] + '.'; }); }
     descrever();
     raiz.querySelectorAll('.chips [data-e]').forEach(function (b) {
@@ -511,7 +603,7 @@
 
   function desenhar(r, doCache) {
     ultimoGerado = r.gerado_em || 'x'; R = r;
-    var c = cfg() || {}, o = r.owner || c.o;
+    var c = cfg() || {}, o = r.owner || conta() || c.o;
     var gerado = r.gerado_em ? new Date(r.gerado_em) : null;
     var hoje = gerado && gerado.toDateString() === new Date().toDateString();
     var quando = gerado ? (hoje ? 'hoje às ' + gerado.toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' })
@@ -525,7 +617,7 @@
       (r.novos_seguidores ? '<span class="pill up">+' + n(r.novos_seguidores.length) + '</span><span class="pill down">−' + n(r.deixaram_de_seguir.length) + '</span>' : '') + '</div>' +
       (hist ? grafico(hist) : (r.export_data ? '' : '<p class="note">Sem exportação ainda.</p>')), 'heroi',
       r.export_data ? 'exportação de ' + esc(dataBR(r.export_data)) : '');
-    t1 += cartaoMetas(r);
+    if (!travada()) t1 += cartaoMetas(r);
     if (r.leitura && r.leitura.texto) {
       var ls = r.leitura.texto.split('\n').filter(Boolean);
       var par = ls.filter(function (l) { return !/^[•\-]/.test(l.trim()); });
@@ -555,28 +647,29 @@
     // ----- Posts -----
     var posts = r.posts.slice(-12);
     var maxc = Math.max.apply(null, posts.map(function (x) { return x.curtidas; }).concat([1]));
-    var t3 = titulo('Posts', r.n_posts ? r.n_posts + (r.n_posts > 1 ? ' posts anotados' : ' post anotado') + ', média de ' + n(r.media_curtidas) + ' curtidas' : 'Nenhum post anotado ainda') + paraAnotar(r);
-    t3 += cartao('Curtidas por post', posts.length ? '<div class="barras">' + posts.map(function (x, i) {
+    var t3 = travada() ? titulo('Posts', '@' + esc(conta())) + cartaoTrava('As curtidas dos posts') : titulo('Posts', r.n_posts ? r.n_posts + (r.n_posts > 1 ? ' posts anotados' : ' post anotado') + ', média de ' + n(r.media_curtidas) + ' curtidas' : 'Nenhum post anotado ainda') + paraAnotar(r);
+    if (!travada()) t3 += cartao('Curtidas por post', posts.length ? '<div class="barras">' + posts.map(function (x, i) {
       return '<button type="button" class="b' + (i === posts.length - 1 ? ' cur' : '') + '" style="--v:' + (x.curtidas / maxc).toFixed(3) + '" ' +
         'data-tip="' + esc(dataBR(x.data)) + ': ' + x.curtidas + ' curtidas, ' + p(x.pct_seguidores) + ' dos seguidores"><em>' + x.curtidas + '</em><i></i><span>' + esc(dataBR(x.data)) + '</span></button>';
     }).join('') + '</div><p class="dica-b note">Toque numa barra para ver os detalhes. Em destaque, o post mais recente.</p>'
       : '<p class="note">Quando você anotar o primeiro post, as curtidas aparecem aqui.</p>');
-    if (r.posts.length) {
+    if (r.posts.length && !travada()) {
       t3 += cartao('Todos os posts', '<div class="lista">' + r.posts.slice().reverse().map(function (x) {
         return '<a class="linha post" href="' + esc(x.url) + '" target="_blank" rel="noopener"><span class="pdata">' + esc(dataBR(x.data)) + '</span>' +
           '<span class="u">' + x.curtidas + ' curtidas<small>' + p(x.pct_seguidores) + ' dos seguidores, ' + x.de_fora + ' de fora</small></span>' + ico('chevron', 'chev') + '</a>';
       }).join('') + '</div>', 'lista-card');
     }
-    t3 += cartaoHorario(r) + cartaoFormatos(r);
-    t3 += cartao('', '<div class="metricas"><div><b>' + p(r.media_pct) + '</b><span>dos seguidores curtem, em média</span></div>' +
+    if (!travada()) t3 += cartaoHorario(r) + cartaoFormatos(r) + cartao('', '<div class="metricas"><div><b>' + p(r.media_pct) + '</b><span>dos seguidores curtem, em média</span></div>' +
       '<div><b>' + n(r.curtem_sem_seguir.length) + '</b><span>curtem sem seguir você</span></div></div>');
 
     // ----- Pessoas -----
     var t4 = titulo('Pessoas', 'Toque em alguém para ver a ficha') +
       '<label class="busca">' + ico('lupa') + '<input type="search" id="busca" placeholder="Buscar pelo @" autocomplete="off" autocapitalize="none" spellcheck="false" enterkeyhint="search"></label>' +
       '<div id="achados"></div>';
+    if (travada()) t4 += cartaoTrava('Curtidas, comentários e stories') + cartao('Listas', grupo('Não seguem de volta', r.nao_seguem_de_volta), 'lista-card');
+    else {
     if (r.top_fas && r.top_fas.length) t4 += cartao('Quem mais curte', linhas(r.top_fas, { max: 8, fmt: function (k) { return k + ' de ' + r.n_posts; } }), 'lista-card');
-    t4 += cartaoComentarios(r) + cartaoStories(r);
+    t4 += cartaoComentarios(r) + cartaoStories(r) + cartaoAmigos(r);
     var sumidos = IGS_fasSumidos(r.n_posts, r.curtiu || {}, 3);
     if (sumidos.length) t4 += cartao('Fãs sumidos', linhas(sumidos, { max: 8, fmt: function (k) { return 'curtiu ' + k; } }) +
       '<p class="note">Curtiam antes e não curtiram nenhum dos seus 3 últimos posts.</p>', 'lista-card');
@@ -585,6 +678,7 @@
       grupo('Nunca curtiram', r.nunca_curtiram.slice(0, 500), '', { vazio: 'Anote posts para ver quem nunca curtiu.' }) +
       grupo('Curtem mas não seguem', r.curtem_sem_seguir) +
       grupo('Não seguem de volta', r.nao_seguem_de_volta), 'lista-card');
+    }
     t4 += '<footer>Conta privada: visualizações, alcance, salvamentos e envios não existem para contas privadas. ' +
       '"Nunca curtiram" considera só os posts anotados. Seguidores vêm da exportação oficial do Instagram. ' +
       'Nada aqui acessa a sua conta.<br>IG Studio ' + VERSAO + '</footer>';
@@ -595,14 +689,14 @@
     if (velhaFotos) { var nova = raiz.querySelector('.tela[data-aba="fotos"]'); velhaFotos.hidden = nova.hidden; nova.parentNode.replaceChild(velhaFotos, nova); }
     desenharAbas(r);
     if (hist) ligarPeriodo(r);
-    ligarGrafico(); ligarBarras(); ligarMais(); ligarPessoas(); ligarFoto(o); ligarBusca(r); ligarMetas(r); if (!velhaFotos) ligarFotos();
+    ligarGrafico(); ligarBarras(); ligarMais(); ligarPessoas(); ligarFoto(o); ligarBusca(r); ligarMetas(r); ligarTrocar(); if (!velhaFotos) ligarFotos();
   }
 
   // ---------------- abas (embaixo, como nos apps do celular) ----------------
   function desenharAbas(r) {
     var nav = document.getElementById('abas');
     nav.innerHTML = ABAS.map(function (a) {
-      var ponto = a[0] === 'posts' && r.para_anotar && r.para_anotar.length ? '<i class="ponto-aba" aria-label="posts para anotar"></i>' : '';
+      var ponto = a[0] === 'posts' && !travada() && r.para_anotar && r.para_anotar.length ? '<i class="ponto-aba" aria-label="posts para anotar"></i>' : '';
       return '<button type="button" data-aba="' + a[0] + '"' + (a[0] === aba ? ' aria-current="page"' : '') + '>' + ico(a[2]) + ponto + '<span>' + a[1] + '</span></button>';
     }).join('');
     nav.hidden = false;
@@ -798,7 +892,7 @@
         : '<div class="resumo"><div><b class="up">+' + n(m.entrou.length) + '</b><span>começaram a seguir</span></div>' +
           '<div><b class="down">−' + n(m.saiu.length) + '</b><span>deixaram de seguir</span></div></div>' +
           grupo('Deixaram de seguir', m.saiu, 'down') + grupo('Começaram a seguir', m.entrou, 'up') +
-          (r.n_posts ? grupo('Novos que já curtiram', m.entrou.filter(function (u) { return r.curtiu && r.curtiu[u]; }), 'up', { vazio: 'Ninguém novo curtiu ainda.' }) : '') +
+          (r.n_posts && !travada() ? grupo('Novos que já curtiram', m.entrou.filter(function (u) { return r.curtiu && r.curtiu[u]; }), 'up', { vazio: 'Ninguém novo curtiu ainda.' }) : '') +
           '<p class="note">' + (sel === 'datas' && de.value === ate.value ? 'Só o dia ' + dataBR(ate.value) : 'De ' + dataBR(sel === 'datas' && de.value ? de.value : m.de) + ' a ' + dataBR(m.ate)) +
           ', ' + m.exportacoes + ' exportaç' + (m.exportacoes > 1 ? 'ões' : 'ão') + '.</p>';
       ligarMais(); ligarPessoas();

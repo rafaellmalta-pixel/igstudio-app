@@ -162,19 +162,19 @@ function IGS_diasAntes(data, dias) {
 // fotos = { usuario: { f: "data:image/jpeg;base64,...", em: "ISO" } }; "__dona" é a foto dela (maior).
 function IGS_fotoValida(u, f) {
   if (typeof f !== 'string' || !/^data:image\/jpeg;base64,[A-Za-z0-9+\/=]+$/.test(f)) return false;
-  return f.length >= 200 && f.length <= (u === '__dona' ? 80000 : 12000);
+  return f.length >= 200 && f.length <= (String(u).indexOf('__dona') === 0 ? 80000 : 12000);
 }
 function IGS_mergeFotos(fotos, novas, agora, max) {
   var n = 0;
   Object.keys(novas || {}).slice(0, 400).forEach(function (u0) {
     var u = String(u0).toLowerCase(), f = novas[u0];
-    if (!/^([a-z0-9._]{1,30}|__dona)$/.test(u) || !IGS_fotoValida(u, f)) return;
+    if (!/^([a-z0-9._]{1,30}|__dona(_[a-z0-9._]{1,30})?)$/.test(u) || !IGS_fotoValida(u, f)) return;
     if (fotos[u] && fotos[u].f === f) return;
     fotos[u] = { f: f, em: agora }; n++;
   });
   var ks = Object.keys(fotos);
   if (ks.length > (max || 8000)) {
-    ks.filter(function (k) { return k !== '__dona'; }).sort(function (a, b) { return fotos[a].em < fotos[b].em ? -1 : 1; })
+    ks.filter(function (k) { return k.indexOf('__dona') !== 0; }).sort(function (a, b) { return fotos[a].em < fotos[b].em ? -1 : 1; })
       .slice(0, ks.length - (max || 8000)).forEach(function (k) { delete fotos[k]; });
   }
   return n;
@@ -284,6 +284,18 @@ function IGS_porFormato(posts) {
   return Object.keys(g).map(function (k) {
     var v = g[k]; return { formato: k, n: v.length, media: IGS_round1(v.reduce(function (a, b) { return a + b; }, 0) / v.length) };
   }).sort(function (a, b) { return b.media - a.media; });
+}
+/* Sugestão de Melhores amigos: seguidores que mais interagem (curtidas, comentários, stories).
+   Pontos = 3·(curtiu/posts) + 4·(comentou/posts com comentários) + 2·(viu/stories). Precisa de 2+ interações. */
+function IGS_melhoresAmigos(seguidores, nPosts, curtiu, nCom, comentou, nSt, viu, max) {
+  var out = [];
+  (seguidores || []).forEach(function (u) {
+    var c = (curtiu[u] || []).length, k = comentou[u] || 0, v = (viu[u] || []).length;
+    if (c + k + v < 2) return;
+    var pts = (nPosts ? 3 * c / nPosts : 0) + (nCom ? 4 * k / nCom : 0) + (nSt ? 2 * v / nSt : 0);
+    out.push([u, IGS_round1(pts), c, k, v]);
+  });
+  return out.sort(function (a, b) { return b[1] - a[1] || (a[0] < b[0] ? -1 : 1); }).slice(0, max || 25);
 }
 /* Dia (YYYY-MM-DD) no horário de Brasília de uma data ISO; post às 23h de domingo fica no domingo. */
 function IGS_diaBRT(v) {
@@ -420,6 +432,7 @@ function IGS_painel(base, owner, now) {
     return r.viu[u].length >= Math.max(2, Math.ceil(lista.length / 2)) && !r.curtiu[u];
   }).sort() : [];
   r.pararam_de_ver = IGS_fasSumidos(lista.length, r.viu, 3);
+  r.melhores_amigos = IGS_melhoresAmigos(ex ? ex.followers : [], r.n_posts, r.curtiu, r.n_posts_comentarios, r.comentou, lista.length, r.viu, 25);
   r.owner = owner || '';
   r.export_data = ex ? ex.data : null;
   r.para_anotar = IGS_postsParaAnotar(base, now);
@@ -453,5 +466,5 @@ if (typeof module !== 'undefined') {
     IGS_fotoValida: IGS_fotoValida, IGS_mergeFotos: IGS_mergeFotos, IGS_fotosDesde: IGS_fotosDesde,
     IGS_fasSumidos: IGS_fasSumidos, IGS_vaiVem: IGS_vaiVem,
     IGS_mergeExtra: IGS_mergeExtra, IGS_mergeMeta: IGS_mergeMeta, IGS_melhorHorario: IGS_melhorHorario,
-    IGS_porFormato: IGS_porFormato, IGS_rankPost: IGS_rankPost, IGS_diaBRT: IGS_diaBRT };
+    IGS_porFormato: IGS_porFormato, IGS_rankPost: IGS_rankPost, IGS_diaBRT: IGS_diaBRT, IGS_melhoresAmigos: IGS_melhoresAmigos };
 }
