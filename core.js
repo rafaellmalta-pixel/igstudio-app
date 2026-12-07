@@ -232,6 +232,9 @@ function IGS_painel(base, owner, now) {
     r.periodo_seguidores = { de: m.de, ate: m.ate, dias: 7 };
     r.historico_seguidores = hist;
   }
+  // ficha de cada pessoa no app: em quais posts (índice em r.posts) ela curtiu
+  r.curtiu = {};
+  caps.forEach(function (c, i) { c.contas.forEach(function (u) { (r.curtiu[u] = r.curtiu[u] || []).push(i); }); });
   r.owner = owner || '';
   r.export_data = ex ? ex.data : null;
   r.para_anotar = IGS_postsParaAnotar(base, now);
