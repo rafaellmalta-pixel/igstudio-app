@@ -1,6 +1,6 @@
 /* IG Studio (app): mostra o painel. Os dados moram no Drive (texto); aqui fica só uma cópia para abrir rápido e sem internet. */
 (function () {
-  var VERSAO = '0.8.0';
+  var VERSAO = '0.9.0';
   // Contas secundárias só ganham as capturas (curtidas, comentários, stories) quando a extensão 0.8.0 estiver na loja.
   var EXT_MULTICONTA = 'nao' === 'sim';
   var raiz = document.getElementById('raiz');
@@ -78,9 +78,14 @@
   function chamar(corpo) {
     var c = cfg();
     if (/^\.\/teste\//.test(c.u) && corpo.acao === 'fotos_ler') return fetch('./teste/fotos.json', { cache: 'no-store' }).then(function (r) { return r.ok ? r.json() : { ok: true, fotos: {} }; });
-    if (/^\.\/teste\//.test(c.u) && corpo.acao === 'editar_foto') return new Promise(function (ok) { // teste: devolve a mesma foto
-      setTimeout(function () { ok({ ok: true, imagem: corpo.imagem, estilo: corpo.estilo, rotulo_ia: corpo.estilo !== 'realista', restantes: 14 }); }, 1500);
+    if (/^\.\/teste\//.test(c.u) && corpo.acao === 'editar_foto') return new Promise(function (ok) { // teste: devolve a(s) mesma(s) foto(s)
+      var im = corpo.imagem || (JSON.parse(LS.getItem('igs_teste_rosto') || '[]')[0]) || corpo.ref;
+      if (corpo.modo === 'imaginar' && !im) return ok({ ok: false, erro: 'sem_rosto', msg: 'Salve suas fotos em "Meu rosto" primeiro.' });
+      var lista = []; for (var i = 0; i < (corpo.modo === 'ampliar' ? 1 : Math.min(4, corpo.n || 1)); i++) lista.push(i % 2 && corpo.ref ? corpo.ref : im);
+      setTimeout(function () { ok({ ok: true, imagem: lista[0], imagens: lista, modo: corpo.modo, estilo: corpo.estilo, rotulo_ia: corpo.modo !== 'estilo' || corpo.estilo !== 'realista', restantes: 14 }); }, 1500);
     });
+    if (/^\.\/teste\//.test(c.u) && corpo.acao === 'rosto_ler') return Promise.resolve({ ok: true, fotos: JSON.parse(LS.getItem('igs_teste_rosto') || '[]') });
+    if (/^\.\/teste\//.test(c.u) && corpo.acao === 'rosto_salvar') { LS.setItem('igs_teste_rosto', JSON.stringify(corpo.fotos)); return Promise.resolve({ ok: true, n: corpo.fotos.length }); }
     if (/^\.\/teste\//.test(c.u) && corpo.acao === 'legenda') return new Promise(function (ok) {
       setTimeout(function () { ok({ ok: true, restantes: 19, alt: 'Mulher sorrindo na luz do fim de tarde.', opcoes: [
         { titulo: 'Curta', texto: 'Domingo pedindo calma.\n\nManda pra quem precisa desse respiro.\n\n#fimdetarde #domingo' },
@@ -486,33 +491,71 @@
   // ---------------- edição de foto (Gemini, pela nuvem) ----------------
   var ESTILOS = [['realista', 'Realista', 'Retoque leve, pele com textura, cor natural'], ['retrato_natural', 'Retrato natural', 'Luz suave de janela, sem cara de filtro'],
     ['janela', 'Janela', 'Luz lateral de janela, sombras macias'], ['golden_hour', 'Golden hour', 'Luz quente de fim de tarde'], ['dramatico', 'Dramático', 'Contraste forte, fundo escuro, clima de pintura']];
+  var MODOS = [['estilo', 'Estilo', 'varinha', 'Edite uma foto sua no estilo que escolher'],
+    ['referencia', 'Copiar pose', 'camera', 'Sua foto na pose e no ângulo de uma referência'],
+    ['ajustar', 'Ajustar', 'lapis', 'Peça uma mudança: tirar algo, trocar a cor, arrumar um detalhe'],
+    ['imaginar', 'Imaginar', 'faisca', 'Descreva uma foto e ela sai com o seu rosto']];
+  var BOTAO_MODO = { estilo: 'Editar foto', referencia: 'Copiar pose', ajustar: 'Ajustar foto', imaginar: 'Criar foto' };
+  var PROPORCOES = ['1:1', '4:5', '3:4', '2:3', '9:16', '5:4', '4:3', '3:2', '16:9'];
+  function proporcao(w, h) {
+    var r = w / h, m = '4:5', b = 9;
+    PROPORCOES.forEach(function (p) { var a = p.split(':'), d = Math.abs(Math.log(r / (a[0] / a[1]))); if (d < b) { b = d; m = p; } });
+    return m;
+  }
+  function chipsGrupo(nome, rotulo, opcoes, atual) {
+    return '<div class="chips" role="radiogroup" aria-label="' + rotulo + '" data-g="' + nome + '">' + opcoes.map(function (o) {
+      return '<button type="button" role="radio" data-v="' + o[0] + '" aria-checked="' + (o[0] === atual) + '">' + o[1] + '</button>';
+    }).join('') + '</div>';
+  }
+  function escolherFoto(id, titulo, sub) {
+    return '<label class="escolher" id="' + id + '"><input type="file" accept="image/*" hidden>' +
+      '<span class="f-vazio">' + ico('camera') + '<b>' + titulo + '</b><small>' + sub + '</small></span><img class="f-prev" alt="' + titulo + '" hidden></label>';
+  }
   function telaFotos() {
-    var est = LS.getItem('igs_estilo') || 'realista';
-    return titulo('Fotos', 'Edite uma foto com IA no estilo que escolher') +
-      cartao('', '<label class="escolher" id="f-escolher"><input type="file" accept="image/*" id="f-in" hidden>' +
-        '<span class="f-vazio">' + ico('camera') + '<b>Escolher foto</b><small>da galeria ou da câmera</small></span><img id="f-antes" alt="Foto escolhida" hidden></label>' +
-        '<h3 class="mini">Estilo</h3><div class="chips" role="radiogroup" aria-label="Estilo">' + ESTILOS.map(function (e) {
+    var est = LS.getItem('igs_estilo') || 'realista', modo = LS.getItem('igs_modo_foto') || 'estilo';
+    var desc = ''; MODOS.forEach(function (m) { if (m[0] === modo) desc = m[3]; });
+    return titulo('Fotos', 'Edite, copie uma pose ou crie uma foto com IA') +
+      cartao('', '<div class="modos" role="radiogroup" aria-label="Modo">' + MODOS.map(function (m) {
+          return '<button type="button" role="radio" data-modo="' + m[0] + '" aria-checked="' + (m[0] === modo) + '">' + ico(m[2]) + '<span>' + m[1] + '</span></button>';
+        }).join('') + '</div><p class="note" id="f-mdesc">' + desc + '.</p>' +
+        '<div data-m="estilo referencia ajustar">' + escolherFoto('f-escolher', 'Sua foto', 'da galeria ou da câmera') + '</div>' +
+        '<div data-m="referencia"><h3 class="mini">Referência</h3>' + escolherFoto('f-ref', 'Foto de referência', 'com a pose ou o ângulo que você quer') +
+          '<h3 class="mini">Roupa</h3>' + chipsGrupo('roupa', 'Roupa', [['minha', 'A minha'], ['ref', 'Da referência']], LS.getItem('igs_f_roupa') || 'minha') +
+          '<h3 class="mini">Fundo</h3>' + chipsGrupo('fundo', 'Fundo', [['meu', 'O meu'], ['ref', 'Da referência']], LS.getItem('igs_f_fundo') || 'meu') +
+          '<h3 class="mini">Luz</h3>' + chipsGrupo('luz', 'Luz', [['minha', 'A minha'], ['ref', 'Da referência']], LS.getItem('igs_f_luz') || 'ref') + '</div>' +
+        '<div data-m="estilo"><h3 class="mini">Estilo</h3><div class="chips" role="radiogroup" aria-label="Estilo">' + ESTILOS.map(function (e) {
           return '<button type="button" role="radio" data-e="' + e[0] + '" aria-checked="' + (e[0] === est) + '">' + e[1] + '</button>';
-        }).join('') + '</div><p class="note" id="f-desc"></p>' +
-        '<h3 class="mini">Pedido extra <small>(opcional)</small></h3><textarea id="f-extra" rows="2" maxlength="300" placeholder="Ex.: tirar o fio do fundo, deixar o céu mais azul"></textarea>' +
+        }).join('') + '</div><p class="note" id="f-desc"></p></div>' +
+        '<div data-m="imaginar"><h3 class="mini">Descreva a foto</h3><textarea id="f-im" rows="3" maxlength="500" placeholder="Ex.: tomando café numa varanda em Paris, vestido branco, luz da manhã"></textarea>' +
+          '<h3 class="mini">Formato</h3>' + chipsGrupo('formato', 'Formato', [['4:5', 'Post 4:5'], ['9:16', 'Story 9:16'], ['1:1', 'Quadrada']], LS.getItem('igs_f_formato') || '4:5') +
+          '<p class="note" id="f-sem-rosto" hidden>Para criar com o seu rosto, salve 2 ou 3 fotos suas em <b>Meu rosto</b>, logo abaixo.</p></div>' +
+        '<div data-m="estilo referencia ajustar"><h3 class="mini" id="f-extra-t">Pedido extra <small>(opcional)</small></h3>' +
+          '<textarea id="f-extra" rows="2" maxlength="300" placeholder="Ex.: tirar o fio do fundo, deixar o céu mais azul"></textarea></div>' +
+        '<h3 class="mini">Quantas versões</h3>' + chipsGrupo('n', 'Quantas versões', [['1', '1'], ['2', '2'], ['4', '4']], LS.getItem('igs_f_n') || '1') +
         '<button type="button" class="botao" id="f-ir" disabled>' + ico('varinha') + 'Editar foto</button>', 'fotos-card') +
       '<div id="f-res"></div>' +
+      cartao('Meu rosto', '<p class="note sub">2 ou 3 fotos suas, de frente e com boa luz. O Copiar pose, o Ajustar e o Imaginar usam para manter o seu rosto igual.</p>' +
+        '<div class="rostos" id="r-lista"></div>' +
+        '<label class="botao sec" id="r-escolher"><input type="file" accept="image/*" multiple hidden id="r-in">' + ico('camera') + 'Escolher fotos</label>' +
+        '<p class="note">Ficam guardadas só na nuvem particular do IG Studio, nunca são postadas.</p>', 'fotos-card') +
       cartao('Legenda', '<p class="note sub">Usa a foto escolhida acima (se tiver) e o que você contar.</p>' +
         '<textarea id="l-tema" rows="2" maxlength="400" placeholder="Sobre o que é o post? Ex.: passeio no parque, look do dia"></textarea>' +
         '<button type="button" class="botao" id="l-ir">' + ico('lapis') + 'Sugerir legendas</button><div id="l-res"></div>', 'fotos-card') +
-      '<p class="note centro">Rosto e corpo ficam iguais: a IA só mexe em luz, cor e fundo. Nada é postado sozinho.</p>';
+      '<p class="note centro">Seu rosto e seu corpo ficam iguais em todos os modos. Foto feita aqui é com IA: ao postar, ligue o Rótulo de IA. Nada é postado sozinho.</p>';
   }
-  function prepararFoto(arq) { // reduz para no máximo 1600 px e JPEG (cabe no envio)
+  // reduz para caber no envio; devolve { d: dataURL, w, h }
+  function prepararFoto(arq, lado, limite) {
+    lado = lado || 1600; limite = limite || 1800000;
     return new Promise(function (ok, erro) {
       var img = new Image(), url = URL.createObjectURL(arq);
       img.onload = function () {
-        var k = Math.min(1, 1600 / Math.max(img.width, img.height)), cv = document.createElement('canvas');
+        var k = Math.min(1, lado / Math.max(img.width, img.height)), cv = document.createElement('canvas');
         cv.width = Math.round(img.width * k); cv.height = Math.round(img.height * k);
         cv.getContext('2d').drawImage(img, 0, 0, cv.width, cv.height);
         URL.revokeObjectURL(url);
         var q = 0.9, d = cv.toDataURL('image/jpeg', q);
-        while (d.length > 1800000 && q > 0.5) { q -= 0.1; d = cv.toDataURL('image/jpeg', q); }
-        ok(d);
+        while (d.length > limite && q > 0.45) { q -= 0.1; d = cv.toDataURL('image/jpeg', q); }
+        ok({ d: d, w: cv.width, h: cv.height });
       };
       img.onerror = function () { URL.revokeObjectURL(url); erro(); };
       img.src = url;
@@ -547,57 +590,157 @@
     };
   }
   function ligarFotos() {
-    var inp = raiz.querySelector('#f-in'); if (!inp) return;
-    var antes = raiz.querySelector('#f-antes'), vazio = raiz.querySelector('.f-vazio'), ir = raiz.querySelector('#f-ir');
-    var desc = raiz.querySelector('#f-desc'), res = raiz.querySelector('#f-res'), escolhida = null;
-    var est = LS.getItem('igs_estilo') || 'realista';
-    ligarLegenda(function () { return escolhida; });
+    var card = raiz.querySelector('.fotos-card'); if (!card || !raiz.querySelector('#f-ir')) return;
+    var ir = raiz.querySelector('#f-ir'), res = raiz.querySelector('#f-res'), desc = raiz.querySelector('#f-desc');
+    var modo = LS.getItem('igs_modo_foto') || 'estilo', est = LS.getItem('igs_estilo') || 'realista';
+    var escolhida = null, ref = null, rostos = [];
+    var opc = { roupa: LS.getItem('igs_f_roupa') || 'minha', fundo: LS.getItem('igs_f_fundo') || 'meu', luz: LS.getItem('igs_f_luz') || 'ref',
+      formato: LS.getItem('igs_f_formato') || '4:5', n: LS.getItem('igs_f_n') || '1' };
+    ligarLegenda(function () { return escolhida && escolhida.d; });
+
+    function pronto() {
+      if (modo === 'imaginar') return raiz.querySelector('#f-im').value.trim().length >= 5;
+      if (!escolhida) return false;
+      if (modo === 'referencia') return !!ref;
+      if (modo === 'ajustar') return raiz.querySelector('#f-extra').value.trim().length >= 3;
+      return true;
+    }
+    function rotuloBotao() {
+      var n = +opc.n;
+      ir.lastChild.textContent = BOTAO_MODO[modo] + (n > 1 ? ' (' + n + ' versões)' : '');
+      ir.disabled = !pronto();
+    }
+    function mostrarModo() {
+      card.querySelectorAll('[data-m]').forEach(function (el) { el.hidden = el.getAttribute('data-m').split(' ').indexOf(modo) < 0; });
+      MODOS.forEach(function (m) { if (m[0] === modo) raiz.querySelector('#f-mdesc').textContent = m[3] + '.'; });
+      var t = raiz.querySelector('#f-extra-t'), ex = raiz.querySelector('#f-extra');
+      if (modo === 'ajustar') { t.innerHTML = 'O que mudar?'; ex.placeholder = 'Ex.: tirar a garrafa da mesa, trocar o vestido para vermelho'; }
+      else { t.innerHTML = 'Pedido extra <small>(opcional)</small>'; ex.placeholder = 'Ex.: tirar o fio do fundo, deixar o céu mais azul'; }
+      raiz.querySelector('#f-sem-rosto').hidden = modo !== 'imaginar' || rostos.length > 0;
+      rotuloBotao();
+    }
     function descrever() { ESTILOS.forEach(function (e) { if (e[0] === est) desc.textContent = e[2] + '.'; }); }
     descrever();
-    raiz.querySelectorAll('.chips [data-e]').forEach(function (b) {
+    card.querySelectorAll('[data-modo]').forEach(function (b) {
       b.onclick = function () {
-        est = b.getAttribute('data-e'); LS.setItem('igs_estilo', est); toque(); descrever();
-        raiz.querySelectorAll('.chips [data-e]').forEach(function (x) { x.setAttribute('aria-checked', x === b ? 'true' : 'false'); });
+        modo = b.getAttribute('data-modo'); LS.setItem('igs_modo_foto', modo); toque();
+        card.querySelectorAll('[data-modo]').forEach(function (x) { x.setAttribute('aria-checked', x === b ? 'true' : 'false'); });
+        mostrarModo();
       };
     });
-    inp.onchange = function () {
-      var arq = inp.files && inp.files[0]; if (!arq) return;
-      prepararFoto(arq).then(function (d) {
-        escolhida = d; antes.src = d; antes.hidden = false; vazio.hidden = true; ir.disabled = false; res.innerHTML = '';
-      }, function () { aviso('Não consegui abrir essa foto.', 4000); });
+    card.querySelectorAll('[data-e]').forEach(function (b) {
+      b.onclick = function () {
+        est = b.getAttribute('data-e'); LS.setItem('igs_estilo', est); toque(); descrever();
+        card.querySelectorAll('[data-e]').forEach(function (x) { x.setAttribute('aria-checked', x === b ? 'true' : 'false'); });
+      };
+    });
+    card.querySelectorAll('[data-g]').forEach(function (g) {
+      var nome = g.getAttribute('data-g');
+      g.querySelectorAll('[data-v]').forEach(function (b) {
+        b.onclick = function () {
+          opc[nome] = b.getAttribute('data-v'); LS.setItem('igs_f_' + nome, opc[nome]); toque();
+          g.querySelectorAll('[data-v]').forEach(function (x) { x.setAttribute('aria-checked', x === b ? 'true' : 'false'); });
+          rotuloBotao();
+        };
+      });
+    });
+    raiz.querySelector('#f-extra').oninput = rotuloBotao;
+    raiz.querySelector('#f-im').oninput = rotuloBotao;
+    function ligarEscolha(id, lado, limite, fim) {
+      var lb = raiz.querySelector('#' + id), inp = lb.querySelector('input'), prev = lb.querySelector('.f-prev'), vazio = lb.querySelector('.f-vazio');
+      inp.onchange = function () {
+        var arq = inp.files && inp.files[0]; if (!arq) return;
+        prepararFoto(arq, lado, limite).then(function (f) {
+          prev.src = f.d; prev.hidden = false; vazio.hidden = true; fim(f); rotuloBotao();
+        }, function () { aviso('Não consegui abrir essa foto.', 4000); });
+      };
+    }
+    // com duas fotos no envio, cada uma vai menor
+    ligarEscolha('f-escolher', 1600, 1700000, function (f) { escolhida = f; res.innerHTML = ''; });
+    ligarEscolha('f-ref', 1280, 900000, function (f) { ref = f; });
+
+    // ----- Meu rosto -----
+    var lista = raiz.querySelector('#r-lista'), rin = raiz.querySelector('#r-in');
+    function desenharRostos() {
+      lista.innerHTML = rostos.length ? rostos.map(function (f, i) { return '<img src="' + f + '" alt="Foto ' + (i + 1) + ' do seu rosto">'; }).join('') +
+        '<button type="button" class="link" id="r-apagar">Apagar</button>' : '<p class="note">Nenhuma foto salva ainda.</p>';
+      var ap = lista.querySelector('#r-apagar');
+      if (ap) ap.onclick = function () { salvarRostos([]); };
+      raiz.querySelector('#f-sem-rosto').hidden = modo !== 'imaginar' || rostos.length > 0;
+    }
+    function salvarRostos(fs) {
+      chamar({ acao: 'rosto_salvar', fotos: fs }).then(function (r) {
+        if (r && r.ok) { rostos = fs; desenharRostos(); aviso(fs.length ? 'Rosto salvo ✓' : 'Fotos apagadas', 2500); }
+        else aviso((r && r.msg) || 'Não deu para salvar agora.', 3500);
+      }, function () { aviso('Sem internet agora.', 3000); });
+    }
+    rin.onchange = function () {
+      var arqs = Array.prototype.slice.call(rin.files || [], 0, 3); if (!arqs.length) return;
+      Promise.all(arqs.map(function (a) { return prepararFoto(a, 640, 300000); })).then(function (fs) {
+        salvarRostos(fs.map(function (f) { return f.d; }));
+      }, function () { aviso('Não consegui abrir essas fotos.', 4000); });
+      rin.value = '';
     };
+    chamar({ acao: 'rosto_ler' }).then(function (r) { if (r && r.ok) { rostos = r.fotos || []; desenharRostos(); } }, function () { desenharRostos(); });
+    desenharRostos();
+    mostrarModo();
+
+    // ----- gerar -----
+    function resultado(r, base) {
+      var imgs = r.imagens || [r.imagem];
+      res.innerHTML = imgs.map(function (im, i) {
+        return cartao(imgs.length > 1 ? 'Versão ' + (i + 1) : 'Resultado', (base ? '<div class="seg duas" role="tablist"><button type="button" role="tab" data-v="depois" aria-selected="true">Depois</button>' +
+          '<button type="button" role="tab" data-v="antes" aria-selected="false">Antes</button></div>' : '') +
+          '<img class="f-res" src="' + im + '" alt="Foto gerada ' + (i + 1) + '">' +
+          '<div class="f-acoes"><button type="button" class="botao" data-comp>' + ico('enviar') + 'Compartilhar</button>' +
+          '<a class="botao sec" data-baixar href="' + im + '" download="ig-studio-' + modo + '-' + Date.now() + '-' + (i + 1) + '.jpg">' + ico('baixar') + 'Salvar</a></div>' +
+          '<button type="button" class="link" data-4k>' + ico('mais') + 'Aumentar para 4K</button>', 'f-item');
+      }).join('') + cartao('', (r.rotulo_ia ? '<p class="note">Foto feita com IA: ao postar, ligue <b>Rótulo de IA</b> em Configurações avançadas.</p>' : '') +
+        (r.aviso ? '<p class="note">' + esc(r.aviso) + '</p>' : '') +
+        '<p class="note">' + (r.restantes != null ? 'Restam ' + r.restantes + ' edições hoje. ' : '') + 'Não gostou? Mude as opções e gere de novo.</p>');
+      res.querySelectorAll('.f-item').forEach(function (el, i) {
+        var img = el.querySelector('.f-res'), atual = imgs[i];
+        el.querySelectorAll('[data-v]').forEach(function (b) {
+          b.onclick = function () {
+            img.src = b.getAttribute('data-v') === 'antes' ? base : atual; toque();
+            el.querySelectorAll('[data-v]').forEach(function (x) { x.setAttribute('aria-selected', x === b ? 'true' : 'false'); });
+          };
+        });
+        var comp = el.querySelector('[data-comp]'), baixar = el.querySelector('[data-baixar]');
+        function arquivo() { return dataURLparaArquivo(atual, baixar.getAttribute('download')); }
+        var pode = false; try { pode = !!(navigator.canShare && navigator.canShare({ files: [arquivo()] })); } catch (e) {}
+        if (!pode) comp.remove(); else comp.onclick = function () { navigator.share({ files: [arquivo()] }).catch(function () {}); };
+        var b4 = el.querySelector('[data-4k]');
+        b4.onclick = function () {
+          b4.disabled = true; b4.lastChild.textContent = 'Aumentando… (uns 30 segundos)'; toque();
+          chamar({ acao: 'editar_foto', modo: 'ampliar', imagem: atual }).then(function (q) {
+            if (!q || !q.ok) { aviso((q && q.msg) || 'Não deu para aumentar agora.', 4000); b4.disabled = false; b4.lastChild.textContent = 'Aumentar para 4K'; return; }
+            atual = q.imagem; img.src = atual; baixar.href = atual; baixar.setAttribute('download', baixar.getAttribute('download').replace(/\.jpg$/, '-4k.jpg'));
+            b4.outerHTML = '<p class="note">4K pronta ✓' + (q.restantes != null ? ' Restam ' + q.restantes + ' edições hoje.' : '') + '</p>';
+          }, function () { aviso('Sem internet agora.', 3000); b4.disabled = false; b4.lastChild.textContent = 'Aumentar para 4K'; });
+        };
+      });
+      res.scrollIntoView({ behavior: MOVIMENTO ? 'smooth' : 'auto', block: 'start' });
+    }
     ir.onclick = function () {
-      if (!escolhida) return;
-      ir.disabled = true; ir.classList.add('carregando'); ir.lastChild.textContent = 'Editando… (uns 20 segundos)'; toque();
-      chamar({ acao: 'editar_foto', imagem: escolhida, estilo: est, extra: raiz.querySelector('#f-extra').value }).then(function (r) {
+      if (!pronto()) return;
+      var corpo = { acao: 'editar_foto', modo: modo, n: +opc.n, extra: raiz.querySelector('#f-extra').value };
+      if (modo === 'estilo') corpo.estilo = est;
+      if (modo !== 'imaginar') { corpo.imagem = escolhida.d; corpo.formato = proporcao(escolhida.w, escolhida.h); }
+      if (modo === 'referencia') { corpo.ref = ref.d; corpo.formato = proporcao(ref.w, ref.h); corpo.roupa = opc.roupa; corpo.fundo = opc.fundo; corpo.luz = opc.luz; }
+      if (modo === 'imaginar') { corpo.descricao = raiz.querySelector('#f-im').value; corpo.formato = opc.formato; delete corpo.extra; }
+      var base = modo === 'imaginar' ? null : escolhida.d;
+      ir.disabled = true; ir.classList.add('carregando'); ir.lastChild.textContent = 'Gerando… (uns ' + (+opc.n > 1 ? 40 : 25) + ' segundos)'; toque();
+      chamar(corpo).then(function (r) {
         if (!r || !r.ok) {
           res.innerHTML = cartao('', '<p class="vazio-t">' + (r && r.erro === 'sem_chave' ? 'A edição ainda não foi ligada' : 'Não deu certo') + '</p><p class="note">' +
             esc(r && r.erro === 'sem_chave' ? 'Falta uma configuração na nuvem. Avise o Rafael.' : (r && r.msg) || 'Tente de novo daqui a pouco.') + '</p>');
           return;
         }
-        var nome = 'ig-studio-' + est + '-' + Date.now() + '.' + (/png/.test(r.imagem.slice(0, 30)) ? 'png' : 'jpg');
-        var podeCompartilhar = false;
-        try { podeCompartilhar = !!(navigator.canShare && navigator.canShare({ files: [dataURLparaArquivo(r.imagem, nome)] })); } catch (e) {}
-        res.innerHTML = cartao('Resultado', '<div class="seg duas" role="tablist"><button type="button" role="tab" data-v="depois" aria-selected="true">Depois</button>' +
-          '<button type="button" role="tab" data-v="antes" aria-selected="false">Antes</button></div>' +
-          '<img class="f-res" id="f-img" src="' + r.imagem + '" alt="Foto editada">' +
-          (podeCompartilhar ? '<button type="button" class="botao" id="f-comp">' + ico('enviar') + 'Compartilhar (Instagram, WhatsApp…)</button>' : '') +
-          '<a class="botao' + (podeCompartilhar ? ' sec' : '') + '" id="f-baixar" href="' + r.imagem + '" download="' + nome + '">' + ico('baixar') + 'Salvar no celular</a>' +
-          (r.rotulo_ia ? '<p class="note">Esse estilo muda a luz de verdade: ao postar, ligue <b>Rótulo de IA</b> em Configurações avançadas.</p>' : '') +
-          '<p class="note">' + (r.restantes != null ? 'Restam ' + r.restantes + ' edições hoje. ' : '') + 'Não gostou? Troque o estilo e edite de novo.</p>');
-        var img = res.querySelector('#f-img');
-        res.querySelectorAll('[data-v]').forEach(function (b) {
-          b.onclick = function () {
-            img.src = b.getAttribute('data-v') === 'antes' ? escolhida : r.imagem; toque();
-            res.querySelectorAll('[data-v]').forEach(function (x) { x.setAttribute('aria-selected', x === b ? 'true' : 'false'); });
-          };
-        });
-        var comp = res.querySelector('#f-comp');
-        if (comp) comp.onclick = function () { navigator.share({ files: [dataURLparaArquivo(r.imagem, nome)] }).catch(function () {}); };
-        res.scrollIntoView({ behavior: MOVIMENTO ? 'smooth' : 'auto', block: 'start' });
+        resultado(r, base);
       }, function () {
         res.innerHTML = cartao('', '<p class="note">Sem internet agora. Tente de novo quando conectar.</p>');
-      }).then(function () { ir.disabled = false; ir.classList.remove('carregando'); ir.lastChild.textContent = 'Editar foto'; });
+      }).then(function () { ir.classList.remove('carregando'); rotuloBotao(); });
     };
   }
 
