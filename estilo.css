@@ -391,7 +391,13 @@ h3.mini small{text-transform:none;letter-spacing:0;font-weight:400}
 .f-item .link{display:inline-flex;align-items:center;gap:6px;margin-top:6px}
 .f-item .link .ico{width:16px;height:16px}
 .f-item .link[disabled]{color:var(--muted)}
-#r-escolher{display:flex;align-items:center;justify-content:center;gap:8px;margin-top:10px;cursor:pointer}
+#x-escolher[hidden]{display:none}
+.extras{display:flex;flex-wrap:wrap;gap:10px;margin:6px 0 4px}
+.extras figure{position:relative;margin:0;width:76px;text-align:center}
+.extras img{width:76px;height:76px;border-radius:12px;object-fit:cover;background:var(--fill);display:block}
+.extras figcaption{font:600 12.5px var(--fonte);color:var(--sub,inherit);margin-top:3px}
+.extras button{position:absolute;top:-8px;right:-8px;width:32px;height:32px;border-radius:50%;border:0;background:rgba(0,0,0,.72);color:#fff;font:700 16px var(--fonte);cursor:pointer}
+#r-escolher,#x-escolher{display:flex;align-items:center;justify-content:center;gap:8px;margin-top:10px;cursor:pointer}
 .f-acoes{display:grid;grid-template-columns:1fr 1fr;gap:8px}
 .f-acoes .botao,.f-acoes .botao.sec{margin-top:12px}
 .f-acoes .botao:only-child{grid-column:1/-1}

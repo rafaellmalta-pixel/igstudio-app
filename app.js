@@ -1,8 +1,8 @@
 /* IG Studio (app): mostra o painel. Os dados moram no Drive (texto); aqui fica só uma cópia para abrir rápido e sem internet. */
 (function () {
-  var VERSAO = '0.9.0';
+  var VERSAO = '0.10.0';
   // Contas secundárias só ganham as capturas (curtidas, comentários, stories) quando a extensão 0.8.0 estiver na loja.
-  var EXT_MULTICONTA = 'nao' === 'sim';
+  var EXT_MULTICONTA = 'sim' === 'sim';
   var raiz = document.getElementById('raiz');
   var LS = window.localStorage;
   var MOVIMENTO = !window.matchMedia || !window.matchMedia('(prefers-reduced-motion: reduce)').matches;
@@ -493,7 +493,7 @@
     ['janela', 'Janela', 'Luz lateral de janela, sombras macias'], ['golden_hour', 'Golden hour', 'Luz quente de fim de tarde'], ['dramatico', 'Dramático', 'Contraste forte, fundo escuro, clima de pintura']];
   var MODOS = [['estilo', 'Estilo', 'varinha', 'Edite uma foto sua no estilo que escolher'],
     ['referencia', 'Copiar pose', 'camera', 'Sua foto na pose e no ângulo de uma referência'],
-    ['ajustar', 'Ajustar', 'lapis', 'Peça uma mudança: tirar algo, trocar a cor, arrumar um detalhe'],
+    ['ajustar', 'Ajustar', 'lapis', 'Peça uma mudança: tirar algo, trocar a cor, arrumar um detalhe ou trazer algo de outra foto'],
     ['imaginar', 'Imaginar', 'faisca', 'Descreva uma foto e ela sai com o seu rosto']];
   var BOTAO_MODO = { estilo: 'Editar foto', referencia: 'Copiar pose', ajustar: 'Ajustar foto', imaginar: 'Criar foto' };
   var PROPORCOES = ['1:1', '4:5', '3:4', '2:3', '9:16', '5:4', '4:3', '3:2', '16:9'];
@@ -519,6 +519,10 @@
           return '<button type="button" role="radio" data-modo="' + m[0] + '" aria-checked="' + (m[0] === modo) + '">' + ico(m[2]) + '<span>' + m[1] + '</span></button>';
         }).join('') + '</div><p class="note" id="f-mdesc">' + desc + '.</p>' +
         '<div data-m="estilo referencia ajustar">' + escolherFoto('f-escolher', 'Sua foto', 'da galeria ou da câmera') + '</div>' +
+        '<div data-m="ajustar"><h3 class="mini">Outras fotos <small>(opcional, até 10)</small></h3>' +
+          '<p class="note sub">Para trazer algo delas para a sua foto. A sua foto é a <b>foto 1</b>; estas viram foto 2, 3… Ex.: "coloca a colcha da foto 2".</p>' +
+          '<div class="extras" id="x-lista"></div>' +
+          '<label class="botao sec" id="x-escolher"><input type="file" accept="image/*" multiple hidden id="x-in">' + ico('mais') + 'Adicionar fotos</label></div>' +
         '<div data-m="referencia"><h3 class="mini">Referência</h3>' + escolherFoto('f-ref', 'Foto de referência', 'com a pose ou o ângulo que você quer') +
           '<h3 class="mini">Roupa</h3>' + chipsGrupo('roupa', 'Roupa', [['minha', 'A minha'], ['ref', 'Da referência']], LS.getItem('igs_f_roupa') || 'minha') +
           '<h3 class="mini">Fundo</h3>' + chipsGrupo('fundo', 'Fundo', [['meu', 'O meu'], ['ref', 'Da referência']], LS.getItem('igs_f_fundo') || 'meu') +
@@ -614,7 +618,7 @@
       card.querySelectorAll('[data-m]').forEach(function (el) { el.hidden = el.getAttribute('data-m').split(' ').indexOf(modo) < 0; });
       MODOS.forEach(function (m) { if (m[0] === modo) raiz.querySelector('#f-mdesc').textContent = m[3] + '.'; });
       var t = raiz.querySelector('#f-extra-t'), ex = raiz.querySelector('#f-extra');
-      if (modo === 'ajustar') { t.innerHTML = 'O que mudar?'; ex.placeholder = 'Ex.: tirar a garrafa da mesa, trocar o vestido para vermelho'; }
+      if (modo === 'ajustar') { t.innerHTML = 'O que mudar?'; ex.placeholder = 'Ex.: tirar a garrafa da mesa, trocar a colcha pela da foto 2'; }
       else { t.innerHTML = 'Pedido extra <small>(opcional)</small>'; ex.placeholder = 'Ex.: tirar o fio do fundo, deixar o céu mais azul'; }
       raiz.querySelector('#f-sem-rosto').hidden = modo !== 'imaginar' || rostos.length > 0;
       rotuloBotao();
@@ -658,6 +662,25 @@
     // com duas fotos no envio, cada uma vai menor
     ligarEscolha('f-escolher', 1600, 1700000, function (f) { escolhida = f; res.innerHTML = ''; });
     ligarEscolha('f-ref', 1280, 900000, function (f) { ref = f; });
+
+    // ----- outras fotos (Ajustar): foto 2, 3… até 10 -----
+    var extras = [], xlista = raiz.querySelector('#x-lista'), xin = raiz.querySelector('#x-in'), xbot = raiz.querySelector('#x-escolher');
+    function desenharExtras() {
+      xlista.innerHTML = extras.map(function (f, i) {
+        return '<figure><img src="' + f + '" alt="Foto ' + (i + 2) + '"><figcaption>Foto ' + (i + 2) + '</figcaption>' +
+          '<button type="button" data-x="' + i + '" aria-label="Tirar a foto ' + (i + 2) + '">×</button></figure>';
+      }).join('');
+      xlista.querySelectorAll('[data-x]').forEach(function (b) { b.onclick = function () { extras.splice(+b.getAttribute('data-x'), 1); toque(); desenharExtras(); }; });
+      xbot.hidden = extras.length >= 10;
+    }
+    xin.onchange = function () {
+      var todos = Array.prototype.slice.call(xin.files || []), arqs = todos.slice(0, 10 - extras.length); xin.value = ''; if (!arqs.length) return;
+      Promise.all(arqs.map(function (a) { return prepararFoto(a, 1024, 450000); })).then(function (fs) {
+        fs.forEach(function (f) { extras.push(f.d); }); desenharExtras();
+        if (todos.length > arqs.length) aviso('Cabem até 10 fotos.', 2500);
+      }, function () { aviso('Não consegui abrir essas fotos.', 4000); });
+    };
+    desenharExtras();
 
     // ----- Meu rosto -----
     var lista = raiz.querySelector('#r-lista'), rin = raiz.querySelector('#r-in');
@@ -727,6 +750,7 @@
       var corpo = { acao: 'editar_foto', modo: modo, n: +opc.n, extra: raiz.querySelector('#f-extra').value };
       if (modo === 'estilo') corpo.estilo = est;
       if (modo !== 'imaginar') { corpo.imagem = escolhida.d; corpo.formato = proporcao(escolhida.w, escolhida.h); }
+      if (modo === 'ajustar' && extras.length) corpo.extras = extras.slice();
       if (modo === 'referencia') { corpo.ref = ref.d; corpo.formato = proporcao(ref.w, ref.h); corpo.roupa = opc.roupa; corpo.fundo = opc.fundo; corpo.luz = opc.luz; }
       if (modo === 'imaginar') { corpo.descricao = raiz.querySelector('#f-im').value; corpo.formato = opc.formato; delete corpo.extra; }
       var base = modo === 'imaginar' ? null : escolhida.d;
