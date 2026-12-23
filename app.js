@@ -1,6 +1,6 @@
 /* IG Studio (app): mostra o painel. Os dados moram no Drive (texto); aqui fica só uma cópia para abrir rápido e sem internet. */
 (function () {
-  var VERSAO = '0.10.0';
+  var VERSAO = '0.11.0';
   // Contas secundárias só ganham as capturas (curtidas, comentários, stories) quando a extensão 0.8.0 estiver na loja.
   var EXT_MULTICONTA = 'sim' === 'sim';
   var raiz = document.getElementById('raiz');
@@ -13,7 +13,7 @@
   function p(v) { return v == null ? '—' : String(v).replace('.', ',') + '%'; }
   function ig(u) { return 'https://www.instagram.com/' + encodeURIComponent(u) + '/'; }
   function dataBR(d) { return d ? d.split('-').reverse().slice(0, 2).join('/') : ''; }
-  function matiz(u) { var h = 2166136261; for (var i = 0; i < u.length; i++) { h ^= u.charCodeAt(i); h = Math.imul(h, 16777619) >>> 0; } return h % 360; }
+  function matiz(u) { var h = 2166136261; for (var i = 0; i < u.length; i++) { h ^= u.charCodeAt(i); h = Math.imul(h, 16777619) >>> 0; } return (255 + h % 130) % 360; } // só o arco da marca: violeta a coral
 
   // ---------------- ícones (traço, 24px) ----------------
   var ICON = {
@@ -25,7 +25,10 @@
     check: '<path d="M5 12.5l4.5 4.5L19 7.5"/>',
     relogio: '<circle cx="12" cy="12" r="8.5"/><path d="M12 7.5V12l3 2"/>',
     peca: '<path d="M10 3.5h4v3a2 2 0 1 0 4 0v-0h2.5V10h-3a2 2 0 1 0 0 4h3v6.5H14v-3a2 2 0 1 0-4 0v3H3.5V14h3a2 2 0 1 0 0-4h-3V3.5H10z"/>',
-    camera: '<rect x="3.5" y="3.5" width="17" height="17" rx="5"/><circle cx="12" cy="12" r="4"/><circle cx="17" cy="7" r=".6" fill="currentColor"/>',
+    imagem: '<rect x="3.5" y="4.5" width="17" height="15" rx="3"/><circle cx="8.7" cy="9.5" r="1.6"/><path d="M4 17l4.8-4.3 3.4 3 2.8-2.4 5 4.2"/>',
+    rosto: '<circle cx="12" cy="8.5" r="4"/><path d="M4.5 20a7.5 7.5 0 0 1 15 0"/>',
+    pose: '<path d="M4 8V6a2 2 0 0 1 2-2h2M16 4h2a2 2 0 0 1 2 2v2M20 16v2a2 2 0 0 1-2 2h-2M8 20H6a2 2 0 0 1-2-2v-2"/><circle cx="12" cy="9.2" r="2.2"/><path d="M7.8 16.5a4.2 4.2 0 0 1 8.4 0"/>',
+    fechar: '<path d="M6 6l12 12M18 6L6 18"/>',
     chevron: '<path d="M9 6l6 6-6 6"/>',
     mais: '<path d="M12 5v14M5 12h14"/>',
     casa: '<path d="M4 10.5L12 4l8 6.5V19a1.5 1.5 0 0 1-1.5 1.5H15v-6h-6v6H5.5A1.5 1.5 0 0 1 4 19z"/>',
@@ -40,10 +43,12 @@
   };
   function ico(nome, cls) { return '<svg class="ico ' + (cls || '') + '" viewBox="0 0 24 24" aria-hidden="true">' + ICON[nome] + '</svg>'; }
 
+  var avisoT;
   function aviso(html, ms) {
     var a = document.getElementById('aviso');
-    a.innerHTML = html; a.hidden = false;
-    if (ms) setTimeout(function () { a.hidden = true; }, ms);
+    a.innerHTML = (/ ✓/.test(html) ? ico('check') : '') + '<span>' + html.replace(' ✓ ', '. ').replace(' ✓', '') + '</span>'; a.hidden = false;
+    clearTimeout(avisoT); // o tempo do aviso anterior não esconde este
+    if (ms) avisoT = setTimeout(function () { a.hidden = true; }, ms);
     return a;
   }
 
@@ -110,21 +115,33 @@
     chamar({ acao: 'painel' }).then(function (r) {
       if (pedida !== conta()) return; // ela trocou de conta enquanto buscava
       if (!r.ok && r.erro === 'conta') { LS.removeItem('igs_conta'); ultimoGerado = null; carregar(); return; }
-      if (!r.ok) { aviso('Não consegui buscar o painel (' + esc(r.erro) + ').', 5000); return; }
+      if (!r.ok) { statusCopia('Não consegui atualizar'); aviso('Não consegui buscar o painel (' + esc(r.erro) + ').', 5000); return; }
+      var contasAntes = contas().join();
       if (r.contas && r.contas.length) LS.setItem('igs_contas', JSON.stringify(r.contas));
       if (r.painel) {
         var novo = r.painel.gerado_em !== ultimoGerado;
         var tinha = !!ultimoGerado;
         LS.setItem(lsk('igs_painel'), JSON.stringify(r.painel));
-        if (novo || document.querySelector('.offline')) desenhar(r.painel, false);
+        if (novo || contas().join() !== contasAntes) desenhar(r.painel, false);
+        else { var st = raiz.querySelector('#status'); if (st) st.textContent = 'Atualizado ' + quandoGerado(r.painel); } // mesmos dados: não fecha o que ela abriu
         if (novo && tinha) aviso('Painel atualizado ✓', 3000);
         sincronizarFotos();
       } else if (!cache) esperando(conta(), false);
     }, function () {
-      if (cache) aviso('Sem internet: mostrando a última versão salva.', 4000);
-      else raiz.innerHTML = '<div class="vazio"><p class="note">Sem internet e sem cópia salva ainda.</p></div>';
+      if (cache || ultimoGerado) { if (pedida === conta()) { statusCopia('Sem internet'); if (aba !== 'resumo') aviso('Sem internet: mostrando a última versão salva.', 4000); } }
+      else { raiz.innerHTML = capa(conta(), 'Sem internet', 'Conecte o celular para buscar seu painel pela primeira vez.') + '<button type="button" class="botao" id="de-novo">Tentar de novo</button>'; raiz.querySelector('#de-novo').onclick = carregar; ligarFoto(conta()); ligarTrocar(); }
     });
     receberCompartilhado();
+  }
+
+  function statusCopia(motivo) { // a busca falhou: diz isso na capa e de quando é o que está na tela
+    var el = raiz.querySelector('#status'); if (!el || !R) return;
+    el.innerHTML = '<span class="offline">' + motivo + '</span>, cópia de ' + esc(quandoGerado(R).replace(/^em /, ''));
+  }
+  function quandoGerado(r) {
+    var g = r.gerado_em ? new Date(r.gerado_em) : null;
+    return !g ? 'antes' : g.toDateString() === new Date().toDateString() ? 'hoje às ' + g.toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' })
+      : 'em ' + g.toLocaleDateString('pt-BR', { day: 'numeric', month: 'long' });
   }
 
   // Botão-favorito do Chrome (reserva): o arquivo compartilhado chega pelo service worker.
@@ -186,11 +203,35 @@
   // Capa: o único momento ousado do app. Foto dela, status e uma frase que resume a semana.
   function capa(o, status, frase) {
     var nome = o ? '@' + esc(o) : 'IG Studio';
-    return '<header class="capa"><div class="mesh" aria-hidden="true"><i></i><i></i><i></i></div>' +
-      '<div class="quem"><label class="anel" aria-label="Trocar sua foto"><input type="file" accept="image/*" id="foto-in" hidden>' + avatarGrande(o) + '</label>' +
-      '<div>' + (contas().length > 1 ? '<button type="button" class="trocar" id="trocar" aria-label="Trocar de conta"><b>' + nome + '</b>' + ico('chevron', 'baixo') + '</button>'
-        : '<b>' + nome + '</b>') + '<span>' + status + '</span></div></div>' +
-      (frase ? '<p class="frase">' + frase + '</p>' : '') + '</header>';
+    var partes = frase ? frase.split(/\.\s+/) : []; // a 1ª frase é a manchete; o resto, a linha de apoio
+    var manchete = partes.length > 1 ? partes.shift() + '.' : partes.shift();
+    return '<header class="capa">' + lente() + '<div class="quem"><div>' +
+      (contas().length > 1 ? '<button type="button" class="trocar" id="trocar" aria-label="Trocar de conta"><b>' + nome + '</b>' + ico('chevron', 'baixo') + '</button>'
+        : '<b>' + nome + '</b>') + '<span id="status">' + status + '</span></div>' +
+      '<label class="anel" aria-label="Trocar sua foto"><input type="file" accept="image/*" id="foto-in" hidden>' + avatarGrande(o) + '</label></div>' +
+      (manchete ? '<p class="frase">' + manchete + '</p>' : '') + (partes.length ? '<p class="frase2">' + partes.join('. ') + '</p>' : '') + '</header>';
+  }
+  // As 8 lâminas do diafragma do logo. Cada uma vai da borda da abertura até fora da capa; a cor segue o ângulo
+  // (coral atrás do nome, carmim na frase, violeta embaixo), sempre escura o bastante para o texto branco.
+  function lente() {
+    var N = 8, r = 66, R0 = 900, g = Math.PI * 2 / N, giro = 0.37, defs = '', h = '';
+    var cores = ['#a81f55', '#c4452f', '#dd6b3c', '#b3264f', '#7a1f6e', '#45178a', '#32126b', '#561c94'];
+    function f(p) { return p[0].toFixed(1) + ' ' + p[1].toFixed(1); }
+    function v(k) { return [r * Math.cos(k * g + giro), r * Math.sin(k * g + giro)]; }
+    function fora(k) { // onde a reta v(k) -> v(k+1) sai do círculo
+      var a = v(k), b = v(k + 1), dx = b[0] - a[0], dy = b[1] - a[1], m = Math.sqrt(dx * dx + dy * dy); dx /= m; dy /= m;
+      var pd = a[0] * dx + a[1] * dy, t = -pd + Math.sqrt(pd * pd + R0 * R0 - r * r);
+      return [a[0] + dx * t, a[1] + dy * t, dx, dy];
+    }
+    for (var k = 0; k < N; k++) {
+      var a = v(k + 1), p = fora(k), q = fora(k + 1), nx = -p[3], ny = p[2]; // normal: para dentro da lâmina
+      defs += '<linearGradient id="lm' + k + '" gradientUnits="userSpaceOnUse" x1="' + a[0].toFixed(1) + '" y1="' + a[1].toFixed(1) + '" x2="' + (a[0] + nx * 300).toFixed(1) + '" y2="' + (a[1] + ny * 300).toFixed(1) + '">' +
+        '<stop offset="0" stop-color="#1c0630" stop-opacity=".62"/><stop offset=".28" stop-color="#1c0630" stop-opacity=".2"/><stop offset="1" stop-color="#1c0630" stop-opacity="0"/></linearGradient>';
+      var d = 'M' + f(a) + 'L' + f(p) + 'A' + R0 + ' ' + R0 + ' 0 0 1 ' + f(q) + 'Z';
+      h += '<path d="' + d + '" fill="' + cores[k] + '" stroke="' + cores[k] + '"/><path d="' + d + '" fill="url(#lm' + k + ')"/>' +
+        '<path d="M' + f(a) + 'L' + f(p) + '" stroke="#fff" stroke-opacity=".13"/>';
+    }
+    return '<svg class="lente" viewBox="-900 -900 1800 1800" aria-hidden="true"><defs>' + defs + '</defs>' + h + '</svg>';
   }
   function titulo(t, sub) { return '<header class="titulo"><h1>' + t + '</h1>' + (sub ? '<p>' + sub + '</p>' : '') + '</header>'; }
   function ligarFoto(o) {
@@ -265,7 +306,7 @@
       '<path class="area" d="' + d + ' L' + last[0].toFixed(1) + ' ' + H + ' L' + pad + ' ' + H + ' Z" fill="url(#gs)"/>' +
       '<path d="' + d + '" fill="none" stroke="currentColor" stroke-width="2" vector-effect="non-scaling-stroke" stroke-linejoin="round" stroke-linecap="round"/>' +
       '</svg><i class="ponto" style="left:' + (100 * last[0] / W) + '%;top:' + last[1].toFixed(1) + 'px"></i>' +
-      '<div class="dica" hidden></div><div class="eixo"><span>' + dataBR(pts[0].data) + '</span><span>' + dataBR(pts[pts.length - 1].data) + '</span></div></div>';
+      '<div class="dica" hidden></div><div class="eixo"><span>' + n(pts[0].total) + ' em ' + dataBR(pts[0].data) + '</span><span>' + n(pts[pts.length - 1].total) + ' em ' + dataBR(pts[pts.length - 1].data) + '</span></div></div>';
   }
 
   // A frase da capa: o que mudou, em português comum, só com números do painel.
@@ -285,7 +326,7 @@
       else f.push('Seu último post teve ' + n(u.curtidas) + ' curtidas, ' +
         (u.curtidas > m * 1.1 ? 'acima da' : u.curtidas < m * 0.9 ? 'abaixo da' : 'perto da') + ' sua média de ' + n(Math.round(m)) + '.');
     } else if (r.n_posts === 1) f.push('Seu primeiro post anotado teve ' + n(r.posts[0].curtidas) + ' curtidas.');
-    return f.join(' ') || 'Seu painel começa quando a primeira exportação chegar.';
+    return f.join(' ').replace(/(\d) /g, '$1\u00a0') || 'Seu painel começa quando a primeira exportação chegar.';
   }
 
   // ---------------- telas ----------------
@@ -303,11 +344,16 @@
     function passo(estado, icone, titulo, texto) {
       return '<div class="passo ' + estado + '"><span class="pi">' + ico(icone) + '</span><div><b>' + titulo + '</b><span>' + texto + '</span></div></div>';
     }
-    raiz.innerHTML = capa(o, carregando ? 'Buscando seu painel…' : 'Quase lá', 'Seu painel aparece aqui assim que a primeira exportação chegar.') +
+    if (carregando) {
+      raiz.innerHTML = capa(o, 'Buscando seu painel…', '') + '<div class="card"><i class="osso alto"></i><i class="osso graf"></i></div>' +
+        '<div class="card"><i class="osso"></i><i class="osso"></i><i class="osso curto"></i></div>';
+      ligarFoto(o); ligarTrocar(); return;
+    }
+    raiz.innerHTML = capa(o, 'Quase lá', 'Seu painel aparece aqui assim que a primeira exportação chegar.') +
       cartao('O que falta',
         passo('ok', 'check', 'App pareado', 'Tudo certo por aqui.') +
         passo('espera', 'relogio', 'Exportação dos seguidores', 'Quando o Instagram terminar e você compartilhar a pasta, o painel aparece sozinho.') +
-        passo('depois', 'peca', 'Extensão de curtidas', 'Chega em breve, pela loja do Firefox.'), 'passos-card') +
+        passo('depois', 'peca', 'Extensão de curtidas', 'É o IG Studio, na loja de extensões do Firefox.'), 'passos-card') +
       '<p class="note centro">Você pode fechar o app. Ele se atualiza sozinho.</p>';
     ligarFoto(o); ligarTrocar();
   }
@@ -374,14 +420,14 @@
     var pontos = ''; for (var i = 0; i < Math.max(m.posts, sem.nesta); i++) pontos += '<i class="' + (i < sem.nesta ? 'sim' : '') + '"></i>';
     h += '<div class="meta"><div class="meta-t"><span>Posts nesta semana</span><b>' + sem.nesta + ' de ' + m.posts + '</b></div>' +
       '<div class="meta-p" role="img" aria-label="' + sem.nesta + ' de ' + m.posts + ' posts">' + pontos + '</div>' +
-      '<p class="note">' + (sem.nesta >= m.posts ? 'Meta da semana batida ✓ ' : 'Falta' + (m.posts - sem.nesta > 1 ? 'm ' : ' ') + (m.posts - sem.nesta) + ' até domingo. ') +
+      '<p class="note">' + (sem.nesta >= m.posts ? 'Meta da semana batida. ' : 'Falta' + (m.posts - sem.nesta > 1 ? 'm ' : ' ') + (m.posts - sem.nesta) + ' até domingo. ') +
       (sem.seguidas > 1 ? sem.seguidas + ' semanas seguidas batendo a meta.' : sem.seguidas === 1 ? '1 semana batendo a meta.' : '') + '</p></div>';
     if (m.seg && r.seguidores != null) {
       var falta = m.seg - r.seguidores, rit = ritmoSeguidores(r.historico_seguidores);
       var pct = Math.max(0, Math.min(100, 100 * r.seguidores / m.seg));
       h += '<div class="meta"><div class="meta-t"><span>Meta de seguidores</span><b>' + n(r.seguidores) + ' de ' + n(m.seg) + '</b></div>' +
         '<div class="meta-barra"><i style="width:' + pct.toFixed(1) + '%"></i></div><p class="note">' +
-        (falta <= 0 ? 'Meta batida ✓ Hora de escolher a próxima.' : 'Faltam ' + n(falta) + '. ' +
+        (falta <= 0 ? 'Meta batida. Hora de escolher a próxima.' : 'Faltam ' + n(falta) + '. ' +
           (rit * 7 >= 1 ? 'No ritmo atual (' + (rit >= 1 ? '+' + n(Math.round(rit)) + ' por dia' : '+' + n(Math.round(rit * 7)) + ' por semana') + '), chega em ' + prazo(falta / rit) + '.'
             : 'No ritmo dos últimos 30 dias ainda não dá para prever quando.')) + '</p></div>';
     }
@@ -434,7 +480,7 @@
     var mx = Math.max.apply(null, itens.map(function (x) { return x.media; }).concat([1]));
     return '<div class="hbarras">' + itens.map(function (x, i) {
       return '<div class="hb' + (i === 0 ? ' top' : '') + '"><span class="hb-n">' + esc(rotulo(x)) + '</span><span class="hb-b"><i style="width:' +
-        (100 * x.media / mx).toFixed(1) + '%"></i></span><span class="hb-v">' + n(Math.round(x.media)) + '<small> · ' + x.n + (x.n > 1 ? ' posts' : ' post') + '</small></span></div>';
+        (100 * x.media / mx).toFixed(1) + '%"></i></span><span class="hb-v">' + n(Math.round(x.media)) + '<small>' + x.n + (x.n > 1 ? ' posts' : ' post') + '</small></span></div>';
     }).join('') + '</div>';
   }
   function cartaoHorario(r) {
@@ -467,7 +513,7 @@
     var st = r.stories || [];
     if (!st.length) return cartao('Stories', '<p class="note">Para ver quem assiste: no Firefox, abra seu story, toque em <b>Visto por</b>, role a lista até o fim e toque em <b>Enviar</b>. Faça isso antes do story sumir (24 h).</p>');
     var media = st.reduce(function (a, s) { return a + s.n; }, 0) / st.length;
-    return cartao('Stories', '<div class="metricas"><div><b>' + st.length + '</b><span>stories anotados (12 semanas)</span></div>' +
+    return cartao('Stories', '<div class="metricas"><div><b>' + st.length + '</b><span>stories anotados em 12 semanas</span></div>' +
       '<div><b>' + n(Math.round(media)) + '</b><span>pessoas viram, em média</span></div></div>' +
       '<h3 class="mini">Quem mais vê</h3>' + linhas(r.top_stories, { max: 8, fmt: function (k) { return k + ' de ' + st.length; } }) +
       grupo('Veem mas não curtem', r.veem_mas_nao_curtem || [], '', { vazio: 'Aparece com 2 ou mais stories anotados.' }) +
@@ -482,7 +528,7 @@
       if (x[2]) m.push(x[2] + (x[2] > 1 ? ' curtidas' : ' curtida'));
       if (x[3]) m.push(x[3] + (x[3] > 1 ? ' comentários' : ' comentário'));
       if (x[4]) m.push(x[4] + ' stories');
-      return m.join(' · ');
+      return m.join(', ');
     }
     return cartao('Sugestão de Melhores amigos', linhas(l.map(function (x) { return [x[0], motivo(x)]; }), { max: 10, sub: true }) +
       '<p class="note">Quem segue você e mais interage. Para adicionar: no Instagram, seu perfil → ☰ → <b>Melhores amigos</b>. O app não mexe na sua lista.</p>', 'lista-card');
@@ -492,7 +538,7 @@
   var ESTILOS = [['realista', 'Realista', 'Retoque leve, pele com textura, cor natural'], ['retrato_natural', 'Retrato natural', 'Luz suave de janela, sem cara de filtro'],
     ['janela', 'Janela', 'Luz lateral de janela, sombras macias'], ['golden_hour', 'Golden hour', 'Luz quente de fim de tarde'], ['dramatico', 'Dramático', 'Contraste forte, fundo escuro, clima de pintura']];
   var MODOS = [['estilo', 'Estilo', 'varinha', 'Edite uma foto sua no estilo que escolher'],
-    ['referencia', 'Copiar pose', 'camera', 'Sua foto na pose e no ângulo de uma referência'],
+    ['referencia', 'Copiar pose', 'pose', 'Sua foto na pose e no ângulo de uma referência'],
     ['ajustar', 'Ajustar', 'lapis', 'Peça uma mudança: tirar algo, trocar a cor, arrumar um detalhe ou trazer algo de outra foto'],
     ['imaginar', 'Imaginar', 'faisca', 'Descreva uma foto e ela sai com o seu rosto']];
   var BOTAO_MODO = { estilo: 'Editar foto', referencia: 'Copiar pose', ajustar: 'Ajustar foto', imaginar: 'Criar foto' };
@@ -509,7 +555,7 @@
   }
   function escolherFoto(id, titulo, sub) {
     return '<label class="escolher" id="' + id + '"><input type="file" accept="image/*" hidden>' +
-      '<span class="f-vazio">' + ico('camera') + '<b>' + titulo + '</b><small>' + sub + '</small></span><img class="f-prev" alt="' + titulo + '" hidden></label>';
+      '<span class="f-vazio">' + ico('imagem') + '<b>' + titulo + '</b><small>' + sub + '</small></span><img class="f-prev" alt="' + titulo + '" hidden></label>';
   }
   function telaFotos() {
     var est = LS.getItem('igs_estilo') || 'realista', modo = LS.getItem('igs_modo_foto') || 'estilo';
@@ -540,7 +586,7 @@
       '<div id="f-res"></div>' +
       cartao('Meu rosto', '<p class="note sub">2 ou 3 fotos suas, de frente e com boa luz. O Copiar pose, o Ajustar e o Imaginar usam para manter o seu rosto igual.</p>' +
         '<div class="rostos" id="r-lista"></div>' +
-        '<label class="botao sec" id="r-escolher"><input type="file" accept="image/*" multiple hidden id="r-in">' + ico('camera') + 'Escolher fotos</label>' +
+        '<label class="botao sec" id="r-escolher"><input type="file" accept="image/*" multiple hidden id="r-in">' + ico('rosto') + 'Escolher fotos</label>' +
         '<p class="note">Ficam guardadas só na nuvem particular do IG Studio, nunca são postadas.</p>', 'fotos-card') +
       cartao('Legenda', '<p class="note sub">Usa a foto escolhida acima (se tiver) e o que você contar.</p>' +
         '<textarea id="l-tema" rows="2" maxlength="400" placeholder="Sobre o que é o post? Ex.: passeio no parque, look do dia"></textarea>' +
@@ -668,7 +714,7 @@
     function desenharExtras() {
       xlista.innerHTML = extras.map(function (f, i) {
         return '<figure><img src="' + f + '" alt="Foto ' + (i + 2) + '"><figcaption>Foto ' + (i + 2) + '</figcaption>' +
-          '<button type="button" data-x="' + i + '" aria-label="Tirar a foto ' + (i + 2) + '">×</button></figure>';
+          '<button type="button" data-x="' + i + '" aria-label="Tirar a foto ' + (i + 2) + '">' + ico('fechar') + '</button></figure>';
       }).join('');
       xlista.querySelectorAll('[data-x]').forEach(function (b) { b.onclick = function () { extras.splice(+b.getAttribute('data-x'), 1); toque(); desenharExtras(); }; });
       xbot.hidden = extras.length >= 10;
@@ -739,7 +785,7 @@
           chamar({ acao: 'editar_foto', modo: 'ampliar', imagem: atual }).then(function (q) {
             if (!q || !q.ok) { aviso((q && q.msg) || 'Não deu para aumentar agora.', 4000); b4.disabled = false; b4.lastChild.textContent = 'Aumentar para 4K'; return; }
             atual = q.imagem; img.src = atual; baixar.href = atual; baixar.setAttribute('download', baixar.getAttribute('download').replace(/\.jpg$/, '-4k.jpg'));
-            b4.outerHTML = '<p class="note">4K pronta ✓' + (q.restantes != null ? ' Restam ' + q.restantes + ' edições hoje.' : '') + '</p>';
+            b4.outerHTML = '<p class="note">4K pronta.' + (q.restantes != null ? ' Restam ' + q.restantes + ' edições hoje.' : '') + '</p>';
           }, function () { aviso('Sem internet agora.', 3000); b4.disabled = false; b4.lastChild.textContent = 'Aumentar para 4K'; });
         };
       });
@@ -771,28 +817,24 @@
   function desenhar(r, doCache) {
     ultimoGerado = r.gerado_em || 'x'; R = r;
     var c = cfg() || {}, o = r.owner || conta() || c.o;
-    var gerado = r.gerado_em ? new Date(r.gerado_em) : null;
-    var hoje = gerado && gerado.toDateString() === new Date().toDateString();
-    var quando = gerado ? (hoje ? 'hoje às ' + gerado.toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' })
-      : 'em ' + gerado.toLocaleDateString('pt-BR', { day: '2-digit', month: 'short' })) : '';
-    var status = (doCache ? '<span class="offline">Sem internet</span>, mostrando a cópia de ' + esc(quando.replace(/^em /, '')) : 'Atualizado ' + esc(quando));
+    var status = doCache ? '<span class="buscando">Atualizando…</span>' : r.gerado_em ? 'Atualizado ' + esc(quandoGerado(r)) : 'Atualizado';
     var hist = r.historico_seguidores;
 
     // ----- Resumo -----
     var t1 = capa(o, status, esc(frase(r))) + paraAnotar(r);
     t1 += cartao('Seguidores', '<div class="total"><b>' + n(r.seguidores) + '</b>' +
-      (r.novos_seguidores ? '<span class="pill up">+' + n(r.novos_seguidores.length) + '</span><span class="pill down">−' + n(r.deixaram_de_seguir.length) + '</span>' : '') + '</div>' +
+      (r.novos_seguidores ? '<span class="pill up">+' + n(r.novos_seguidores.length) + '</span><span class="pill down">−' + n(r.deixaram_de_seguir.length) + '</span>' + (r.periodo_seguidores ? '<small>em ' + r.periodo_seguidores.dias + ' dias</small>' : '') : '') + '</div>' +
       (hist ? grafico(hist) : (r.export_data ? '' : '<p class="note">Sem exportação ainda.</p>')), 'heroi',
       r.export_data ? 'exportação de ' + esc(dataBR(r.export_data)) : '');
-    if (!travada()) t1 += cartaoMetas(r);
     if (r.leitura && r.leitura.texto) {
       var ls = r.leitura.texto.split('\n').filter(Boolean);
       var par = ls.filter(function (l) { return !/^[•\-]/.test(l.trim()); });
       var dicas = ls.filter(function (l) { return /^[•\-]/.test(l.trim()); });
       t1 += cartao('Leitura da semana', par.map(function (l) { return '<p class="ler">' + esc(l) + '</p>'; }).join('') +
-        (dicas.length ? '<ul class="dicas">' + dicas.map(function (l) { return '<li>' + esc(l.replace(/^[•\-]\s*/, '')) + '</li>'; }).join('') + '</ul>' : '') +
+        (dicas.length ? '<ul class="dicas">' + dicas.map(function (l) { return '<li>' + ico('faisca') + '<span>' + esc(l.trim().replace(/^[•\-]\s*/, '')) + '</span></li>'; }).join('') + '</ul>' : '') +
         '<p class="note">Escrito pelo Claude, só com os números do painel.</p>', 'leitura');
     }
+    if (!travada()) t1 += cartaoMetas(r);
 
     // ----- Seguidores -----
     var t2 = titulo('Seguidores', r.export_data ? n(r.seguidores) + ' na exportação de ' + esc(dataBR(r.export_data)) : 'Sem exportação ainda');
@@ -815,10 +857,11 @@
     var posts = r.posts.slice(-12);
     var maxc = Math.max.apply(null, posts.map(function (x) { return x.curtidas; }).concat([1]));
     var t3 = travada() ? titulo('Posts', '@' + esc(conta())) + cartaoTrava('As curtidas dos posts') : titulo('Posts', r.n_posts ? r.n_posts + (r.n_posts > 1 ? ' posts anotados' : ' post anotado') + ', média de ' + n(r.media_curtidas) + ' curtidas' : 'Nenhum post anotado ainda') + paraAnotar(r);
-    if (!travada()) t3 += cartao('Curtidas por post', posts.length ? '<div class="barras">' + posts.map(function (x, i) {
+    if (!travada()) t3 += cartao('Curtidas por post', posts.length ? '<div class="barras' + (posts.length > 7 ? ' muitas' : '') + (posts.length > 9 ? ' densas' : '') + '">' +
+      (posts.length > 1 ? '<i class="media-l" style="--m:' + Math.min(1, r.media_curtidas / maxc).toFixed(3) + '"></i>' : '') + posts.map(function (x, i) {
       return '<button type="button" class="b' + (i === posts.length - 1 ? ' cur' : '') + '" style="--v:' + (x.curtidas / maxc).toFixed(3) + '" ' +
         'data-tip="' + esc(dataBR(x.data)) + ': ' + x.curtidas + ' curtidas, ' + p(x.pct_seguidores) + ' dos seguidores"><em>' + x.curtidas + '</em><i></i><span>' + esc(dataBR(x.data)) + '</span></button>';
-    }).join('') + '</div><p class="dica-b note">Toque numa barra para ver os detalhes. Em destaque, o post mais recente.</p>'
+    }).join('') + '</div><p class="dica-b note">Em destaque, o post mais recente.' + (posts.length > 1 ? ' A linha tracejada é a sua média.' : '') + ' Toque numa barra para ver os detalhes.</p>'
       : '<p class="note">Quando você anotar o primeiro post, as curtidas aparecem aqui.</p>');
     if (r.posts.length && !travada()) {
       t3 += cartao('Todos os posts', '<div class="lista">' + r.posts.slice().reverse().map(function (x) {
@@ -1004,7 +1047,7 @@
     raiz.querySelectorAll('.barras .b').forEach(function (b) {
       b.onclick = function () {
         raiz.querySelectorAll('.barras .b.sel').forEach(function (x) { x.classList.remove('sel'); });
-        b.classList.add('sel'); toque(); if (dica) dica.textContent = b.getAttribute('data-tip');
+        b.classList.add('sel'); b.parentNode.classList.add('tocou'); toque(); if (dica) dica.textContent = b.getAttribute('data-tip');
       };
     });
   }
@@ -1018,8 +1061,13 @@
       pts.forEach(function (q) { if (Math.abs(q[2] - x) < Math.abs(best[2] - x)) best = q; });
       ponto.style.left = (100 * best[2] / 320) + '%'; ponto.style.top = best[3] + 'px';
       dica.hidden = false; dica.textContent = dataBR(best[0]) + ': ' + n(best[1]) + ' seguidores';
+      dica.style.top = Math.max(-18, best[3] - 42) + 'px'; // logo acima do ponto, sem cobrir o total
       dica.style.left = Math.min(Math.max(100 * best[2] / 320, 18), 82) + '%';
     }
+    box.addEventListener('pointerleave', function (e) { // mouse saiu: volta para o valor atual
+      if (e.pointerType !== 'mouse') return;
+      var u = pts[pts.length - 1]; dica.hidden = true; ponto.style.left = (100 * u[2] / 320) + '%'; ponto.style.top = u[3] + 'px';
+    });
     box.addEventListener('pointerdown', mostrar); box.addEventListener('pointermove', function (e) { if (e.buttons || e.pointerType === 'mouse') mostrar(e); });
   }
 
@@ -1068,6 +1116,7 @@
       b.onclick = function () { sel = b.getAttribute('data-p'); LS.setItem('igs_periodo', sel); toque(); mostrar(); };
     });
     window.addEventListener('resize', mover);
+    if (document.fonts && document.fonts.ready) document.fonts.ready.then(mover); // a largura muda quando a fonte chega
     mostrar();
   }
 
@@ -1085,7 +1134,8 @@
   if ('serviceWorker' in navigator) {
     navigator.serviceWorker.register('sw.js').then(function (reg) {
       function oferecer(w) {
-        var a = aviso('Nova versão do IG Studio disponível. <button id="atualizar">Atualizar</button>');
+        var a = aviso('Nova versão do IG Studio disponível.');
+        a.insertAdjacentHTML('beforeend', '<button type="button" id="atualizar">Atualizar</button>');
         a.querySelector('#atualizar').onclick = function () { w.postMessage('atualizar'); };
       }
       if (reg.waiting && navigator.serviceWorker.controller) oferecer(reg.waiting);
