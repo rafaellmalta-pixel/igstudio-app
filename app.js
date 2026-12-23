@@ -1,6 +1,6 @@
 /* IG Studio (app): mostra o painel. Os dados moram no Drive (texto); aqui fica só uma cópia para abrir rápido e sem internet. */
 (function () {
-  var VERSAO = '0.11.0';
+  var VERSAO = '0.12.0';
   // Contas secundárias só ganham as capturas (curtidas, comentários, stories) quando a extensão 0.8.0 estiver na loja.
   var EXT_MULTICONTA = 'sim' === 'sim';
   var raiz = document.getElementById('raiz');
@@ -309,15 +309,36 @@
       '<div class="dica" hidden></div><div class="eixo"><span>' + n(pts[0].total) + ' em ' + dataBR(pts[0].data) + '</span><span>' + n(pts[pts.length - 1].total) + ' em ' + dataBR(pts[pts.length - 1].data) + '</span></div></div>';
   }
 
+  // ---------------- idade da exportação (o total de seguidores é o do dia dela, não o de agora) ----------------
+  function idadeExport(r) { return r.export_data ? Math.max(0, Math.round((Date.parse(hojeISO()) - Date.parse(r.export_data)) / 864e5)) : 0; }
+  // Atrasada = passou do dobro do intervalo de costume (diária, semanal ou mensal), com 3 dias de folga mínima.
+  // Com uma exportação só não dá para saber o costume: espera 7 dias.
+  function exportAtrasada(r) {
+    if (!r.export_data) return false;
+    var h = (r.historico_seguidores || []).filter(function (x) { return x.de; }).slice(-5);
+    var vaos = h.map(function (x) { return (Date.parse(x.data) - Date.parse(x.de)) / 864e5; }).sort(function (a, b) { return a - b; });
+    var limite = vaos.length ? Math.max(3, 2 * vaos[Math.floor(vaos.length / 2)]) : 7;
+    return idadeExport(r) > limite;
+  }
+  function haDias(d) { return d === 0 ? 'hoje' : d === 1 ? 'ontem' : 'há ' + d + ' dias'; }
+  function diaMes(d) { var p = d.split('-'); return +p[2] + ' de ' + MESES[+p[1] - 1]; }
+  function avisoExport(r) {
+    if (!exportAtrasada(r)) return '';
+    return '<div class="atraso">' + ico('relogio') + '<div><b>Sem exportação nova há ' + idadeExport(r) + ' dias</b>' +
+      '<p>O total de hoje pode ser outro. No Google Drive, pesquise <b>meta</b> e compartilhe a pasta mais recente, como Leitor, com o mesmo e-mail das outras. ' +
+      'Se não houver pasta nova, veja se o Drive está cheio.</p></div></div>';
+  }
+
   // A frase da capa: o que mudou, em português comum, só com números do painel.
   function frase(r) {
     var f = [];
     if (r.periodo_seguidores && r.novos_seguidores) {
       var e = r.novos_seguidores.length, s = r.deixaram_de_seguir.length;
-      f.push(!e && !s ? 'Seus seguidores ficaram estáveis nos últimos 7 dias.'
-        : 'Nos últimos 7 dias, ' + (e ? n(e) + (e > 1 ? ' pessoas começaram' : ' pessoa começou') + ' a seguir você' : 'ninguém novo começou a seguir você') +
+      var velha = exportAtrasada(r), ate = velha ? diaMes(r.export_data) : '';
+      f.push(!e && !s ? 'Seus seguidores ficaram estáveis ' + (velha ? 'na semana até ' + ate + '.' : 'nos últimos 7 dias.')
+        : (velha ? 'Na semana até ' + ate + ', ' : 'Nos últimos 7 dias, ') + (e ? n(e) + (e > 1 ? ' pessoas começaram' : ' pessoa começou') + ' a seguir você' : 'ninguém novo começou a seguir você') +
           (s ? ' e ' + n(s) + ' deixa' + (s > 1 ? 'ram' : 'ou') + '.' : ' e ninguém deixou.'));
-    } else if (r.export_data) f.push('Você tem ' + n(r.seguidores) + ' seguidores.');
+    } else if (r.export_data) f.push(exportAtrasada(r) ? 'Você tinha ' + n(r.seguidores) + ' seguidores em ' + diaMes(r.export_data) + '.' : 'Você tem ' + n(r.seguidores) + ' seguidores.');
     if (travada()) { /* curtidas desta conta só com a extensão nova */ }
     else if (r.n_posts >= 2) {
       var u = r.posts[r.posts.length - 1], m = r.media_curtidas;
@@ -823,9 +844,9 @@
     // ----- Resumo -----
     var t1 = capa(o, status, esc(frase(r))) + paraAnotar(r);
     t1 += cartao('Seguidores', '<div class="total"><b>' + n(r.seguidores) + '</b>' +
-      (r.novos_seguidores ? '<span class="pill up">+' + n(r.novos_seguidores.length) + '</span><span class="pill down">−' + n(r.deixaram_de_seguir.length) + '</span>' + (r.periodo_seguidores ? '<small>em ' + r.periodo_seguidores.dias + ' dias</small>' : '') : '') + '</div>' +
-      (hist ? grafico(hist) : (r.export_data ? '' : '<p class="note">Sem exportação ainda.</p>')), 'heroi',
-      r.export_data ? 'exportação de ' + esc(dataBR(r.export_data)) : '');
+      (r.novos_seguidores ? '<span class="pill up">+' + n(r.novos_seguidores.length) + '</span><span class="pill down">−' + n(r.deixaram_de_seguir.length) + '</span>' + (r.periodo_seguidores ? '<small>' + (exportAtrasada(r) ? 'na semana até ' + dataBR(r.export_data) : 'em ' + r.periodo_seguidores.dias + ' dias') + '</small>' : '') : '') + '</div>' +
+      (r.export_data ? '<p class="note de-quando">Total de ' + diaMes(r.export_data) + ', ' + haDias(idadeExport(r)) + '.</p>' : '') + avisoExport(r) +
+      (hist ? grafico(hist) : (r.export_data ? '' : '<p class="note">Sem exportação ainda.</p>')), 'heroi');
     if (r.leitura && r.leitura.texto) {
       var ls = r.leitura.texto.split('\n').filter(Boolean);
       var par = ls.filter(function (l) { return !/^[•\-]/.test(l.trim()); });
@@ -837,7 +858,7 @@
     if (!travada()) t1 += cartaoMetas(r);
 
     // ----- Seguidores -----
-    var t2 = titulo('Seguidores', r.export_data ? n(r.seguidores) + ' na exportação de ' + esc(dataBR(r.export_data)) : 'Sem exportação ainda');
+    var t2 = titulo('Seguidores', r.export_data ? n(r.seguidores) + ' em ' + diaMes(r.export_data) + ', ' + haDias(idadeExport(r)) : 'Sem exportação ainda') + avisoExport(r);
     if (hist) {
       t2 += cartao('Quem entrou e quem saiu', '<div class="seg" role="tablist" aria-label="Período">' +
         [['1', '1 dia'], ['7', '7 dias'], ['30', '30 dias'], ['90', '90 dias'], ['tudo', 'Tudo'], ['datas', 'Datas']].map(function (x) {

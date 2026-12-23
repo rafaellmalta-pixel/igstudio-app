@@ -114,6 +114,16 @@ h3.mini small{font-weight:400;font-size:var(--t-nota);color:var(--muted)}
   padding:6px 10px;border-radius:var(--r-p);white-space:nowrap;pointer-events:none}
 .eixo{display:flex;justify-content:space-between;font-size:var(--t-mini);color:var(--muted);margin-top:8px}
 
+/* exportação atrasada: dentro do cartão de seguidores e no topo da aba Seguidores */
+.note.de-quando{margin-top:8px}
+.atraso{display:flex;gap:12px;margin-top:16px;padding:14px;border-radius:var(--r-m);background:var(--fill)}
+.titulo + .atraso{margin-top:22px;padding:16px;border-radius:var(--r-g);background:var(--card)}
+.atraso .ico{width:20px;height:20px;margin-top:1px;color:var(--accent)}
+.atraso b{font-weight:600}
+.atraso > div > b{display:block;font-size:var(--t-apoio);line-height:1.35}
+.atraso p{margin:4px 0 0;font-size:var(--t-nota);line-height:1.5;color:var(--muted);text-wrap:pretty}
+.atraso p b{color:var(--text)}
+
 /* leitura da semana: sem cartão, como uma página de revista */
 .leitura{background:none;padding:0 4px}
 .ler{font:400 1.625rem/1.24 var(--serif);margin:0 0 14px;letter-spacing:-.005em;text-wrap:pretty}
